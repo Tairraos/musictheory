@@ -2395,6 +2395,13 @@ test('E14 第 11 节 ⑨ 人声舒适音区：分区连续无缝，换声点落�
     const { VOICE_RANGE, voiceRangeEvents, noteName, midiOct } = w.__MT__;
     const V = VOICE_RANGE;
 
+    /* SVG 矩形不能有负宽度：浏览器会直接丢掉非法矩形，图上看似少一段，
+       而数据断言仍然全绿。 */
+    d.querySelectorAll('#voiceFig rect').forEach(rect => {
+      assert.ok(Number(rect.getAttribute('width')) >= 0, '人声音区图不允许负宽度矩形');
+      assert.ok(Number(rect.getAttribute('height')) >= 0, '人声音区图不允许负高度矩形');
+    });
+
     /* ① 五个分区，且必须**连续无缝**——
           音区是一条完整的带，中间不能有缝（缝＝没有音能唱的地方），
           也不能重叠（重叠＝两个分区说同一段，分区就没意义了）。 */

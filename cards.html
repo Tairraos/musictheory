@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#F7F6F2">
+<meta name="color-scheme" content="light">
+<link rel="icon" href="assets/images/favicon.ico" sizes="any">
+<link rel="icon" href="assets/images/favicon.png" type="image/png">
+<link rel="apple-touch-icon" href="assets/images/favicon.png">
+<title>姐弟厨师团 --- 卡片课 V1.43 [26.12.17]</title>
+<link rel="stylesheet" href="css/main.css">
+<link rel="stylesheet" href="css/lyric.css">
+<link rel="stylesheet" href="css/instrument.css">
+<link rel="stylesheet" href="css/cards.css">
+</head>
+<body>
+<div class="cards-app" id="cardsApp" data-course="theory">
+  <header class="cards-top">
+    <div class="top-row">
+      <button class="icon-btn" id="tocBtn" type="button" aria-label="打开课程目录">目录</button>
+      <nav class="course-tabs" id="courseTabs" aria-label="切换课程"></nav>
+      <a class="icon-btn source-link" id="sourceBtn" href="index.html" target="_blank" rel="noopener">原课 ↗</a>
+    </div>
+    <div class="crumb-row">
+      <div class="crumbs" id="crumbs" aria-live="polite"></div>
+      <span class="page-count" id="pageCount">1 / 1</span>
+      <span class="ver top-version" data-ver><b>V1.43</b> [26.12.17]</span>
+    </div>
+    <div class="course-progress" aria-hidden="true"><i id="courseProgress"></i></div>
+  </header>
+
+  <main class="card-stage" id="stage" aria-label="课程卡片">
+    <article class="lesson-card" id="lessonCard">
+      <header class="card-heading" id="cardHeading">
+        <span class="section-no" id="sectionNo">00</span>
+        <div class="heading-text">
+          <p class="heading-kicker" id="headingKicker">第 1 节</p>
+          <h1 id="sectionTitle">先弄响一架钢琴</h1>
+        </div>
+      </header>
+      <div class="card-body" id="cardBody"></div>
+    </article>
+    <div class="measure-box" id="measureBox" aria-hidden="true"></div>
+  </main>
+
+  <footer class="cards-bottom" id="cardsBottom">
+    <div class="page-nav">
+      <button id="prevBtn" type="button" aria-label="上一页">← 上一页</button>
+      <span class="swipe-hint">上滑下一页 · 下滑上一页</span>
+      <button id="nextBtn" type="button" aria-label="下一页">下一页 →</button>
+    </div>
+    <section class="piano-dock" id="pianoDock" aria-label="简易钢琴">
+      <div class="piano-caption">
+        <span>点键弹奏 · 横拖移音域</span>
+        <span class="note-readout" id="noteReadout">—</span>
+      </div>
+      <div class="piano" id="piano"><div class="piano-inner" id="pianoInner"></div></div>
+    </section>
+  </footer>
+</div>
+
+<div class="toc-overlay" id="tocOverlay" hidden>
+  <section class="toc-panel" role="dialog" aria-modal="true" aria-labelledby="tocTitle">
+    <header class="toc-head">
+      <div><strong id="tocTitle">课程目录</strong><span>点章节直接跳转 · <span class="ver" data-ver><b>V1.43</b> [26.12.17]</span></span></div>
+      <button class="icon-btn" id="tocClose" type="button" aria-label="关闭目录">✕</button>
+    </header>
+    <nav class="toc-courses" id="tocCourses" aria-label="目录中的课程"></nav>
+    <div class="toc-list" id="tocList"></div>
+  </section>
+</div>
+
+<div class="rotate-mask" id="rotateMask" hidden>请竖屏使用卡片课<span>横屏时内容会挤在一屏里</span></div>
+<div class="cards-toast" id="cardsToast" role="status"></div>
+
+<script src="js/data.js"></script>
+<script src="js/utils.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/cards-data.js"></script>
+<script src="js/cards-app.js"></script>
+</body>
+</html>

@@ -461,14 +461,14 @@ function voiceRangeSVG(){
   /* 五个分区：一条横条，按音高从高到低排列 */
   const sorted = [...V.zones].sort((a, b) => b.lo - a.lo);
   sorted.forEach((z, i) => {
-    const x1 = X(z.hi), x2 = X(z.lo);
-    s += `<rect x="${x1}" y="${TOP}" width="${x2 - x1}" height="${HH}" fill="${COL[i]}" opacity="0.16"/>`;
-    s += `<rect x="${x1}" y="${TOP}" width="${x2 - x1}" height="${HH}" fill="none" stroke="${COL[i]}" stroke-width="1.4"/>`;
-    s += `<text x="${(x1 + x2) / 2}" y="${TOP + HH / 2 + 4}" font-size="11" text-anchor="middle" fill="${COL[i]}" font-weight="600">${z.n.replace(/（.*/, '')}</text>`;
+    const left = X(z.lo), right = X(z.hi);
+    s += `<rect x="${left}" y="${TOP}" width="${right - left}" height="${HH}" fill="${COL[i]}" opacity="0.16"/>`;
+    s += `<rect x="${left}" y="${TOP}" width="${right - left}" height="${HH}" fill="none" stroke="${COL[i]}" stroke-width="1.4"/>`;
+    s += `<text x="${(left + right) / 2}" y="${TOP + HH / 2 + 4}" font-size="11" text-anchor="middle" fill="${COL[i]}" font-weight="600">${z.n.replace(/（.*/, '')}</text>`;
   });
 
   /* 换声点：一条窄带 + 上下引出线 + 标注 */
-  const bx1 = X(V.breakNote.hi), bx2 = X(V.breakNote.lo);
+  const bx1 = X(V.breakNote.lo), bx2 = X(V.breakNote.hi);
   s += `<rect x="${bx1}" y="${TOP - 12}" width="${bx2 - bx1}" height="${HH + 24}" fill="none" stroke="#D85A30" stroke-width="1.6" stroke-dasharray="5 3"/>`;
   s += `<line x1="${bx1}" y1="${TOP - 12}" x2="${bx1}" y2="${TOP + HH + 12}" stroke="#D85A30" stroke-width="1" stroke-dasharray="3 2"/>`;
   s += `<line x1="${bx2}" y1="${TOP - 12}" x2="${bx2}" y2="${TOP + HH + 12}" stroke="#D85A30" stroke-width="1" stroke-dasharray="3 2"/>`;
