@@ -87,43 +87,6 @@
 /* 30 行塞一张，行高压到 19px：它只回答"谁和谁撞"，不回答"多少赫兹" */
 #chartAll{margin-top:4px}
 
-/* ---------- 4. 速查表 ---------- *//* 六列定宽：不定宽时"乐器 / 族"两列会按内容抢宽度，把频率与织密挤到折行——
-   实测 "175 Hz – 1.4 kHz" 会被拆成两行，整张表立刻参差不齐。
-   数值列一律 nowrap：这三列的长度是可预测的，折行只会让它更难读。 */
-.speed{table-layout:fixed}
-.speed th:nth-child(1){width:15%}
-.speed th:nth-child(2){width:14%}
-.speed th:nth-child(3){width:12%}
-.speed th:nth-child(4){width:23%}
-.speed th:nth-child(5){width:10%}
-.speed th:nth-child(6){width:26%}
-.speed td:nth-child(1),.speed td:nth-child(3),
-.speed td:nth-child(4),.speed td:nth-child(5){white-space:nowrap}
-
-/* 编制表：第一列和"主奏"列常常只有一两行，而"怎么分工"有三四行。
-   td 默认 vertical-align:middle 会把单行的那几格压到行底，看着像没对齐；
-   顶对齐＋定宽之后，每一行都从同一条基线上开始读。 */
-.plan{table-layout:fixed}
-.plan th:nth-child(1){width:19%}
-.plan th:nth-child(2){width:11%}
-.plan th:nth-child(3){width:32%}
-.plan th:nth-child(4){width:38%}
-.plan td{vertical-align:top}
-.plan td:nth-child(2){white-space:nowrap}
-
-/* ---------- 5. Hero 图缺失时的兜底 ---------- */
-/* 插画还没放进仓库时不留一个破图图标：换成纸色方块 + 一行小字，
-   版面高度不变，打磨阶段补图不会让整页跳一下。 */
-.hero-grid .art.no-art{
-  border:1px dashed var(--line2);border-radius:14px;background:var(--gray-bg);
-  display:flex;align-items:center;justify-content:center;
-}
-.hero-grid .art.no-art img{display:none}
-.hero-grid .art.no-art:after{
-  content:"乐器课插画待放入 assets/images/hero-instrument.png";
-  font-size:11px;color:var(--faint);text-align:center;padding:0 14px;line-height:1.6;
-}
-
 /* ---------- 6. 窄屏 ---------- */
 @media(max-width:700px){
   .inst{padding:13px 14px}
@@ -136,27 +99,10 @@
 }
 
 /* ---------- 7. 术语表 ---------- */
-/* 四列定宽，理由和速查表一样：不定宽时"形式表现"两列按内容抢宽度，
-   英文那列会被挤到只能一个词一行。术语列 nowrap——它是这张表的锚点，
-   折行了读者就找不到"从哪儿开始读"。 */
-.terms{table-layout:fixed}
-.terms th:nth-child(1){width:15%}
-.terms th:nth-child(2){width:31%}
-.terms th:nth-child(3){width:30%}
-.terms th:nth-child(4){width:24%}
-.terms td{vertical-align:top}
-.terms td.tz{font-weight:600;color:var(--text);white-space:nowrap}
 .terms td.ten{
   font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;line-height:1.55;
   color:var(--teal);word-break:break-word;
 }
-/* 通用表多一列"会用到它的族"：五个族名连起来有十几个字，给到 19% 才不会
-   被压成一字一行（这一列是交叉索引，挤成竖排就没法扫）。 */
-.terms.gen th:nth-child(1){width:15%}
-.terms.gen th:nth-child(2){width:23%}
-.terms.gen th:nth-child(3){width:23%}
-.terms.gen th:nth-child(4){width:20%}
-.terms.gen th:nth-child(5){width:19%}
 .terms td.reuse{font-size:11px;line-height:1.5;color:var(--faint)}
 /* 从卡片锚点跳过来时把那一行点亮：一屏里几十行同色，不亮就白跳了 */
 .terms tbody tr:target{background:var(--amber-bg)}

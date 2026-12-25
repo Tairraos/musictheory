@@ -5,9 +5,17 @@
  *       ① 体裁 chip → 面板（方案字母网格 + 严格度 + 必守纪律）
  *       ② 自检器：粘一段词，数出禁用词 / 抽象名词 / 句长 / 钩子
  *
- * 依赖：lyric-data.js（全部表）、lyric-app.js 提供 $ / $$ / toast
+ * 依赖：lyric-data.js（全部表）、utils.js 提供 $ / $$ / toast
  * 纪律：这一页没有音频。凡"能听出来的事"都在乐理课，别在这里假装能听。
  * ========================================================================== */
+
+/* 构建时装配章节；浏览器中的交互绑定见 cards-lyric.js。 */
+function buildLyricSections(){
+  buildGenres(); buildRhyme(); buildCN(); buildEN(); buildImage();
+  buildParts(); buildHooks(); buildSchools(); buildGuofeng(); buildGuofengCraft();
+  buildFrames(); buildBan(); buildFix(); buildAlbum(); buildCheck();
+  wrapTables();
+}
 
 /* ---------- 通用小工具 ---------- */
 const starN = n => '●'.repeat(n) + '<span style="color:#D6D2C6">' + '●'.repeat(3 - n) + '</span>';
@@ -15,6 +23,22 @@ const starN = n => '●'.repeat(n) + '<span style="color:#D6D2C6">' + '●'.repe
 /* 押韵方案的字母串 → 一排格子。同字母同色，一眼看出哪几行押在一起 */
 function schemeCells(sch){
   return [...sch].map(c => `<div class="sch ${c.toLowerCase()}">${c}</div>`).join('');
+}
+
+/* 构建时生成按钮，卡片课复用已生成的节点，交互只绑定一次。 */
+function bindLyricChips(name, render, onChange){
+  const chips = $$(`#${name}Chips .chip`);
+  chips.forEach((button, i) => {
+    button.setAttribute('aria-pressed', button.classList.contains('on'));
+    button.onclick = () => {
+      chips.forEach(chip => {
+        chip.classList.toggle('on', chip === button);
+        chip.setAttribute('aria-pressed', chip === button);
+      });
+      render(i);
+      onChange?.($(`#${name}Panel`));
+    };
+  });
 }
 
 /* ---------- 01 体裁 ---------- */
@@ -45,13 +69,9 @@ function buildGenres(){
     b.className = 'chip' + (i === 0 ? ' on' : '');
     /* chip 上只留中文名（'流行 Pop' → '流行'），英文名在面板里给 */
     b.textContent = g.n.split(' ')[0];
-    b.onclick = () => {
-      $$('#genreChips .chip').forEach(c => c.classList.remove('on'));
-      b.classList.add('on');
-      renderGenre(i);
-    };
     box.appendChild(b);
   });
+  bindLyricChips('genre', renderGenre);
   renderGenre(0);
 }
 
@@ -225,17 +245,13 @@ function renderGuofengType(i){
 function buildGuofeng(){
   const box = $('#guofengChips');
   if (!box) return;
-  GUOFENG_TYPES.forEach((t, i) => {
+  GUOFENG_TYPES.forEach(t => {
     const b = document.createElement('button');
     b.className = 'chip' + (t.def ? ' on' : '');
     b.textContent = t.k + ' · ' + t.n;
-    b.onclick = () => {
-      $$('#guofengChips .chip').forEach(c => c.classList.remove('on'));
-      b.classList.add('on');
-      renderGuofengType(i);
-    };
     box.appendChild(b);
   });
+  bindLyricChips('guofeng', renderGuofengType);
   renderGuofengType(GUOFENG_TYPES.findIndex(t => t.def));
 
   /* 古风外套能套哪四派——星级与 01 节体裁表用的是同一套记法 */
@@ -495,6 +511,10 @@ function renderScan(){
     return;
   }
   const r = scanText(text);
+  /* 原句只作为文本回显，不能让输入里的标签或实体进入结果 DOM。 */
+  const esc = s => s.replace(/[&<>"']/g, c => ({
+    '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+  }[c]));
   const ok = v => `<span class="v-ok">${v}</span>`;
   const warn = v => `<span class="v-warn">${v}</span>`;
   const bad = v => `<span class="v-bad">${v}</span>`;
@@ -508,11 +528,11 @@ function renderScan(){
   /* 句长：主歌 5–9、副歌 7–11。超过 11 就提示——不是错，是要念一遍确认会不会赶 */
   const L = r.longest;
   html += row('最长一句', L.n
-    ? `${L.n} 字 <span class="scan-stat">「${L.s}」</span>`
+    ? `${L.n} 字 <span class="scan-stat">「${esc(L.s)}」</span>`
       + (L.n > 11 ? bad('　超过 11 字：念一遍，赶就删字') : ok('　在安全区内'))
     : '—');
 
-  const spread = r.lines.length ? r.longest.n - Math.min(...r.lines.map(l => l.n)) : 0;
+  const spread = L.n - r.lines.reduce((min, l) => Math.min(min, l.n), L.n);
   html += row('句长离散', spread === 0 ? (r.lines.length > 2 ? warn('每句一样长，会像念词谱') : '—')
     : spread <= 5 ? ok(`最长与最短差 ${spread} 字，有起伏但不散`)
     : warn(`差 ${spread} 字：破格句只有一句才算破格，多了就是没控制`));
@@ -526,7 +546,7 @@ function renderScan(){
     : ok('一个都没有——具体度很高'));
 
   html += row('钩子', r.hooks.length
-    ? ok(`${r.hooks.length} 句落在 3–10 字`) + ` <span class="scan-stat">「${r.hooks[0].s}」</span>`
+    ? ok(`${r.hooks.length} 句落在 3–10 字`) + ` <span class="scan-stat">「${esc(r.hooks[0].s)}」</span>`
     : warn('没有 3–10 字的独立句：副歌可能缺一句能记住的话'));
 
   /* 韵脚空间：这一栏是"文言浓度高 → 韵词大量减少"那条链上唯一能量的一环。
@@ -535,7 +555,7 @@ function renderScan(){
   html += row('韵脚空间', r.gfClauses
     ? (bur
         ? warn(`${r.gfClauses} 个分句里只剩 <b>${r.gfClauses - bur} 个能押韵</b>——`
-          + `${bur} 个末字是文言虚词（${r.gfBuried.join('、')}），那些位置押不了`)
+          + `${bur} 个末字是文言虚词（${esc(r.gfBuried.join('、'))}），那些位置押不了`)
         : ok(`${r.gfClauses} 个分句，末字都没被文言虚词占住，韵脚空间完整`))
     : '—');
 
@@ -562,11 +582,19 @@ function buildCheck(){
   const li = $('#selfCheck');
   if (li) li.innerHTML = SELF_CHECK.map(s => `<li>${s}</li>`).join('');
 
-  const btn = $('#scanBtn'), clr = $('#scanClear'), inp = $('#scanIn');
-  if (!btn || !inp) return;
-  btn.onclick = () => { renderScan(); toast('已扫一遍——押韵和画面还得你自己读'); };
-  clr.onclick = () => { inp.value = ''; renderScan(); inp.focus(); };
-  /* 边打边算：这类检查没有成本，等到点按钮才更新反而不自然 */
-  inp.addEventListener('input', renderScan);
-  renderScan();
+  bindLyricScan();
+}
+
+/* 只有显式操作才指定目标节点；实时输入不移动焦点或触发卡片课重新分页。 */
+function bindLyricScan(onRendered){
+  const btn = $('#scanBtn'), clr = $('#scanClear'), inp = $('#scanIn'), out = $('#scanOut');
+  if (!btn || !inp || !out) return;
+  function update(target){
+    renderScan();
+    onRendered?.(target);
+  }
+  btn.onclick = () => { update(out); toast('已扫一遍——押韵和画面还得你自己读'); };
+  if (clr) clr.onclick = () => { inp.value = ''; update(inp); inp.focus(); };
+  inp.oninput = () => update();
+  if (inp.value || !out.firstElementChild) update();
 }

@@ -1,0 +1,23 @@
+/* 量高和展示共用同一套尺寸。古风原面板的行内最小宽度不适合窄屏。 */
+#genreChips .chip,#guofengChips .chip{padding:4px 9px}
+.gpanel{margin-top:9px;padding:10px 12px}
+.gpanel .grow{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin-top:6px}
+.gpanel .grow>div{min-width:0!important}
+
+/* 空态与展示结果等高；单项文字在固定高度里横向分栏，用按钮逐栏查看。 */
+#scanIn{display:block;resize:none;min-height:0;height:clamp(76px,14vh,128px);padding:8px 10px;font-size:16px;line-height:1.5}
+#scanOut{
+  --scan-text:80px;display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:calc(24px + var(--scan-text)) 32px;
+  gap:6px;margin-top:10px;padding:10px 12px;background:var(--gray-bg);border-radius:10px;
+}
+#scanOut>.mini{grid-row:1/-1;align-self:center}
+#scanOut .scan-row:not([hidden]){display:block;padding:0;border:none}
+#scanOut .scan-key{width:auto;margin-bottom:4px;font-size:13px;font-weight:600;color:var(--teal);line-height:20px}
+#scanOut .scan-val{
+  height:var(--scan-text);line-height:20px;overflow:hidden;overflow-wrap:anywhere;
+  column-count:1;column-fill:auto;column-gap:0;orphans:1;widows:1;
+}
+.scan-pager{display:flex;align-items:center;justify-content:space-between;gap:4px;font-variant-numeric:tabular-nums}
+.scan-pager .mini{font-size:12px;text-align:center}
+.scan-pager button:disabled{opacity:.4}
+@media(max-height:620px){#scanOut{--scan-text:60px}}

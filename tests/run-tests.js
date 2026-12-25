@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 /**
  * ============================================================================
- * 《姐弟厨师团——乐理课》 · 自动化测试（tests/run-tests.js）
+ * 《姐弟厨师团——卡片课》 · 自动化测试（tests/run-tests.js）
  * ----------------------------------------------------------------------------
- * 用 jsdom 从磁盘真实加载 index.html（连带 css/main.css 与 js/ 下全部脚本），
- * 在接近真实的 DOM 环境里验证：
- *   A. 资源拆分完整：外链 CSS/JS 全部就位、插图已外链、无残留 base64
- *   B. 页面装配结果：17 节导航、两架键盘的键数、各表格/卡片数量、SVG 方块数
+ * jsdom 真实加载唯一入口 index.html；单课测试与生成器共用课程片段装配流程。
+ *   A. 资源与卡片课：入口、版本、封面、目录、分页、手势与阅读进度
+ *   B. 乐理课装配：17 节、两架键盘的键数、各表格/卡片数量、SVG 方块数
  *   C. 乐理核心函数：音名 / MIDI / 频率 / 三和弦 / 和弦标记 / 音名拼写
  *   D. 课程数据完整性：调式半音结构、五声无半音、场景配置引用合法
  *   E. 交互冒烟：用桩 AudioContext 点播放按钮，验证出声链路 + 点亮链路不炸
@@ -22,10 +21,18 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { loadCourse, runScript } = require('../tools/course-source');
+const { courses } = require('../js/cards-data');
 
 const ROOT = path.join(__dirname, '..');
 const HTML = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+const ENTRY = new JSDOM(HTML).window.document; // 不执行脚本，核对首页的静态副本
+const THEORY_SCRIPTS = [
+  'js/data.js', 'js/utils.js', 'js/audio.js', 'js/keyboard.js',
+  'js/svg.js', 'js/playback.js', 'js/sections.js',
+];
 
 /* -------------------------------------------------------------------------- *
  * 测试环境搭建
@@ -62,108 +69,128 @@ function makeAudioStub() {
   };
 }
 
-/**
- * 从磁盘加载真实页面并等待全部外链脚本执行完毕。
- * 收集 jsdomError——"Not implemented" 类是 jsdom 环境缺口（布局/getBBox），
- * 不算应用错误，过滤掉；其余一律视为失败。
- */
-async function loadPage(file) {
-  const pageErrors = [];
-  const vc = new VirtualConsole();
-  vc.on('jsdomError', e => {
-    const msg = String(e && e.detail && e.detail.message || e && e.message || e);
-    if (!/Not implemented/i.test(msg)) pageErrors.push(new Error(msg));
+function stubAudio(window) {
+  window.AudioContext = window.webkitAudioContext = makeAudioStub();
+}
+
+/** 课程片段和真实首页都要捕获事件处理器的异常，并在测试后清掉定时器。 */
+async function withDOM(load, fn) {
+  const errors = [];
+  const virtualConsole = new VirtualConsole();
+  virtualConsole.on('jsdomError', error => errors.push(error.detail || error));
+  const dom = await load(virtualConsole);
+  try {
+    await fn(dom);
+    assert.deepEqual(errors, [], '装配和交互期间不应有脚本或资源错误');
+  } finally {
+    dom.window.close();
+  }
+}
+
+function withCourse(id, fn) {
+  return withDOM(virtualConsole => loadCourse(id, { beforeParse: stubAudio, virtualConsole }), dom => {
+    const { document } = dom.window;
+    if (id === 'theory') {
+      // 乐理片段保留空控件，只补上交互模块用到的三个公共节点。
+      document.body.insertAdjacentHTML('beforeend',
+        '<div id="piano" class="kb" data-concert></div><span id="dockRead"></span><div id="toast"></div>');
+      for (const file of [...THEORY_SCRIPTS, 'js/cards-theory.js']) runScript(dom, file);
+      vm.runInContext('initTheory()', dom.getInternalVMContext());
+      runScript(dom, 'tests/theory-hooks.js');
+    } else if (id === 'lyric') {
+      runScript(dom, 'tests/lyric-hooks.js');
+    }
+    return fn(dom.window, document);
   });
-  const dom = await JSDOM.fromFile(path.join(ROOT, file || 'index.html'), {
-    runScripts: 'dangerously',     // 执行 js/*.js
-    resources: 'usable',           // 加载 css/main.css 与插图
-    pretendToBeVisual: true,       // 提供 requestAnimationFrame
-    virtualConsole: vc,
+}
+
+const withTheory = fn => withCourse('theory', fn);
+const withLyric = fn => withCourse('lyric', fn);
+const withInstrument = fn => withCourse('instrument', fn);
+
+/** 目录、快捷键、手势、分页与进度必须走真实入口，不能在章节片段上模拟。 */
+function withCardsPage(fn, seed) {
+  const values = new Map(Object.entries(seed || {}));
+  return withDOM(virtualConsole => JSDOM.fromFile(path.join(ROOT, 'index.html'), {
+    runScripts: 'dangerously', resources: 'usable', pretendToBeVisual: true, virtualConsole,
     beforeParse(window) {
-      const Stub = makeAudioStub();
-      window.AudioContext = Stub;
-      window.webkitAudioContext = Stub;
-      // jsdom 不做布局，这些几何量统一按 0 处理（应用代码本身兼容 0）
-      for (const prop of ['offsetLeft', 'offsetTop', 'offsetWidth', 'offsetHeight']) {
-        if (!Object.getOwnPropertyDescriptor(window.HTMLElement.prototype, prop)) {
-          Object.defineProperty(window.HTMLElement.prototype, prop, { get() { return 0; }, configurable: true });
-        }
-      }
+      stubAudio(window);
+      Object.defineProperty(window, 'localStorage', {
+        configurable: true,
+        value: {
+          getItem(key) { return values.has(key) ? values.get(key) : null; },
+          setItem(key, value) { values.set(key, String(value)); },
+          removeItem(key) { values.delete(key); },
+        },
+      });
+      Object.defineProperty(window.HTMLElement.prototype, 'clientWidth', {
+        configurable: true,
+        get() { return this.id === 'cardBody' || this.id === 'piano' ? 340 : 0; },
+      });
+      Object.defineProperty(window.HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get() {
+          if (this.id === 'stage') return 750;
+          if (this.id === 'cardBody') return 500;
+          if (this.id === 'piano') return 82;
+          return 0;
+        },
+      });
+      window.HTMLElement.prototype.getBoundingClientRect = function () {
+        const height = this.id === 'pianoDock' ? 118 : this.id === 'piano' ? 82 : 0;
+        const width = this.id === 'cardBody' || this.id === 'piano' ? 340 : 0;
+        return { x: 0, y: 0, top: 0, left: 0, right: width, bottom: height, width, height, toJSON() {} };
+      };
     },
+  }), async dom => {
+    const { window } = dom;
+    if (window.document.readyState !== 'complete') {
+      await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+    }
+    return fn(window, window.document);
   });
-  await new Promise(res => {
-    if (dom.window.document.readyState === 'complete') return res();
-    dom.window.addEventListener('load', res);
-  });
-  return { dom, errors: pageErrors };
-}
-
-/** 每个需要"点着玩"的测试都开一页新的，测完关窗（清掉所有定时器） */
-async function withPage(fn) {
-  const { dom, errors } = await loadPage();
-  try {
-    await fn(dom.window, dom.window.document);
-    assert.deepEqual(errors, [], '页面执行期间不应有脚本错误');
-  } finally {
-    dom.window.close();
-  }
-}
-
-/** 作词课（lyric.html）专用：同一套装载流程，换一个入口文件 */
-async function withLyricPage(fn) {
-  const { dom, errors } = await loadPage('lyric.html');
-  try {
-    await fn(dom.window, dom.window.document);
-    assert.deepEqual(errors, [], '作词课页面执行期间不应有脚本错误');
-  } finally {
-    dom.window.close();
-  }
-}
-
-/* 乐器课：与上面两个同构。它只加载两个脚本（数据 + 渲染），不碰音频与键盘，
-   所以能直接在 jsdom 里跑完整装配。 */
-async function withInstrumentPage(fn) {
-  const { dom, errors } = await loadPage('instrument.html');
-  try {
-    await fn(dom.window, dom.window.document);
-    assert.deepEqual(errors, [], '乐器课页面执行期间不应有脚本错误');
-  } finally {
-    dom.window.close();
-  }
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
+// jsdom 没有 PointerEvent；与页面绑定的 pointerdown/move/up 使用同一指针。
+function drag(el, x, y) {
+  const w = el.ownerDocument.defaultView;
+  for (const [event, dx, dy] of [['pointerdown', 0, 0], ['pointermove', x, y], ['pointerup', x, y]]) {
+    const e = new w.MouseEvent(event, { button: 0, clientX: 120 + dx, clientY: 250 + dy, bubbles: true });
+    Object.defineProperty(e, 'pointerId', { value: 1 });
+    el.dispatchEvent(e);
+  }
+}
+
+function nextCardNote(w, label) {
+  return new Promise((resolve, reject) => {
+    const timer = w.setTimeout(() => reject(new Error(`${label} 没有发出音符事件`)), 1200);
+    w.addEventListener('cards:note', e => { w.clearTimeout(timer); resolve(e.detail.midi); }, { once: true });
+  });
+}
+
 /* -------------------------------------------------------------------------- *
- * A. 资源拆分完整性
+ * A. 唯一入口、资源与卡片交互
  * -------------------------------------------------------------------------- */
 
-test('A1 资源拆分：外链 CSS / 8 个 JS 全部就位，插图外链且无 base64 残留', () => {
-  // 页面引用了拆分后的资源
-  assert.match(HTML, /<link rel="stylesheet" href="css\/main\.css">/);
-  const scripts = [...HTML.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)].map(m => m[1]);
+test('A1 首页资源：外链 CSS 与脚本按依赖顺序加载，插图和图标有效', () => {
+  const styles = [...ENTRY.querySelectorAll('link[rel="stylesheet"]')].map(el => el.href.split('?')[0]);
+  const scripts = [...ENTRY.scripts].map(el => el.src.split('?')[0]);
+  assert.deepEqual(styles, ['css/main.css', 'css/lyric.css', 'css/instrument.css', 'css/cards.css', 'css/cards-lyric.css']);
   assert.deepEqual(scripts, [
-    'js/data.js', 'js/utils.js', 'js/audio.js', 'js/keyboard.js',
-    'js/svg.js', 'js/playback.js', 'js/sections.js', 'js/app.js',
-  ]);
-  // 插图已改为 assets 路径，正文不再有任何 base64 data URI
-  assert.match(HTML, /<img src="assets\/images\/hero-art\.png"/);
-  assert.doesNotMatch(HTML, /data:image\/png;base64/);
-  // favicon：ico + png + apple-touch-icon 三种声明都要在
-  assert.match(HTML, /<link rel="icon" href="assets\/images\/favicon\.ico"/);
-  assert.match(HTML, /<link rel="icon" href="assets\/images\/favicon\.png" type="image\/png">/);
-  assert.match(HTML, /<link rel="apple-touch-icon" href="assets\/images\/favicon\.png">/);
-  // 磁盘上真实存在
-  for (const f of ['css/main.css', ...scripts, 'assets/images/hero-art.png',
-                   'assets/images/hero-lyrics.png',
-                   'assets/images/favicon.png', 'assets/images/favicon.ico']) {
-    assert.ok(fs.existsSync(path.join(ROOT, f)), `${f} 应存在`);
+    ...THEORY_SCRIPTS, 'js/lyric-data.js', 'js/lyric-render.js', 'js/cards-data.js',
+    'js/cards-theory.js', 'js/cards-lyric.js', 'js/cards-layout.js', 'js/cards-app.js',
+  ], '加载课程模块和卡片数据后再装配控件、分页、启动应用');
+  for (const file of [...styles, ...scripts]) assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} 应存在`);
+  assert.doesNotMatch(HTML + JSON.stringify(courses), /data:image\/[^;]+;base64/i, '插图必须外链');
+  assert.ok(ENTRY.querySelector('link[rel="icon"][href="assets/images/favicon.ico"]'));
+  assert.ok(ENTRY.querySelector('link[rel="icon"][href="assets/images/favicon.png"][type="image/png"]'));
+  assert.ok(ENTRY.querySelector('link[rel="apple-touch-icon"][href="assets/images/favicon.png"]'));
+  for (const file of ['assets/images/favicon.png', ...courses.map(c => c.cover)]) {
+    const png = fs.readFileSync(path.join(ROOT, file));
+    assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], `${file} 应是合法 PNG`);
   }
-  // PNG magic bytes 校验
-  const png = fs.readFileSync(path.join(ROOT, 'assets/images/hero-art.png'));
-  assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'hero-art.png 应是合法 PNG');
-  const fav = fs.readFileSync(path.join(ROOT, 'assets/images/favicon.png'));
-  assert.deepEqual([...fav.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47], 'favicon.png 应是合法 PNG');
   // ICO magic bytes（0 0 1 0）+ 至少含 4 个尺寸
   const ico = fs.readFileSync(path.join(ROOT, 'assets/images/favicon.ico'));
   assert.deepEqual([...ico.subarray(0, 4)], [0x00, 0x00, 0x01, 0x00], 'favicon.ico 应是合法 ICO');
@@ -178,188 +205,167 @@ test('A1 资源拆分：外链 CSS / 8 个 JS 全部就位，插图外链且无 
     `favicon.ico 应含 256/32/16 三档，实际 ${sizes.join('/')}`);
 });
 
-test('A3 版本号：HTML 静态副本、<title>、js/app.js 的 VERSION 三处必须一致', async () => {
-  /* 版本号以后每次更新都要改，最容易出的错就是只改了一处。
-     所以这里从三个来源各自解析出版本串，断言它们完全相同：
-       ① js/app.js 里的 VERSION 常量（唯一真源）
-       ② index.html 的 <title>（浏览器标签页）
-       ③ index.html 里两处 data-ver 静态副本（JS 没跑起来时的降级显示） */
-  const appJs = fs.readFileSync(path.join(ROOT, 'js/app.js'), 'utf8');
-  const m = appJs.match(/const VERSION = \{ v: '([\d.]+)', date: '([\d.]+)' \}/);
-  assert.ok(m, 'app.js 应有 VERSION 常量（升级时改这一行）');
-  const [ver, date] = [m[1], m[2]];
-
-  /* 日期格式固定 YY.MM.DD */
-  assert.match(date, /^\d{2}\.\d{2}\.\d{2}$/, `版本日期 ${date} 应为 YY.MM.DD 格式`);
-  /* 版本号三段递增制，如 1.15 */
-  assert.match(ver, /^\d+\.\d+$/, `版本号 ${ver} 应为 X.Y 格式`);
-
-  const titleM = HTML.match(/<title>([^<]*)<\/title>/);
-  assert.ok(titleM, '应有 <title>');
-  assert.ok(titleM[1].includes(`V${ver} [${date}]`),
-    `<title>「${titleM[1]}」应含 V${ver} [${date}]`);
-
-  /* 两处 data-ver 静态副本：侧栏 brand（<span class="ver">）与
-     页头导语下方（<p class="hero-ver ver">，右对齐）。
-     按 data-ver 属性定位，不写死标签名与类名——版面可以把版本号放在任何位置。 */
-  const verNodes = [...HTML.matchAll(/<([a-z]+) class="[^"]*\bver\b[^"]*" data-ver>([\s\S]*?)<\/\1>/g)]
-    .map(m => ({ tag: m[1], inner: m[2].replace(/<[^>]+>/g, '') }));
-  assert.equal(verNodes.length, 2, '应有 2 处 data-ver（侧栏 brand + 页头导语下方）');
-  verNodes.forEach((v, i) => {
-    assert.ok(v.inner.includes(`V${ver}`) && v.inner.includes(`[${date}]`),
-      `第 ${i + 1} 处 data-ver（<${v.tag}>）静态副本应与 VERSION 一致（V${ver} [${date}]），实际「${v.inner}」`);
-  });
-
-  /* 样式约定：版本号必须 14px、正文灰、斜体，版本号本身加粗 */
-  const css = fs.readFileSync(path.join(ROOT, 'css/main.css'), 'utf8');
-  const verRule = css.match(/\.ver\{([^}]*)\}/);
-  assert.ok(verRule, 'css 应有 .ver 规则');
-  assert.match(verRule[1], /font-size:14px/, '.ver 应为 14px');
-  assert.match(verRule[1], /color:var\(--muted\)/, '.ver 应用正文灰色 --muted');
-  assert.match(verRule[1], /font-style:italic/, '.ver 应为斜体');
-  assert.match(css, /\.ver b\{[^}]*font-weight:6/, '.ver b（版本号本身）应加粗');
+test('A2 单入口：首页仅挂载卡片课，课程内容不夹带内联脚本或样式块', () => {
+  assert.deepEqual(fs.readdirSync(ROOT).filter(name => name.endsWith('.html')), ['index.html']);
+  assert.ok(ENTRY.querySelector('#cardsApp #stage #cardBody'));
+  assert.equal(ENTRY.querySelectorAll('style, script:not([src]), section[id^="s-"], #sourceBtn, .source-link').length, 0);
+  for (const course of courses) {
+    const markup = fs.readFileSync(path.join(ROOT, 'courses', `${course.id}.inc`), 'utf8');
+    assert.doesNotMatch(markup, /<(?:script|style|nav|header|footer)\b|\bdata-ver\b/i, `${course.title} 只保留课程内容`);
+    for (const section of course.sections) {
+      assert.doesNotMatch(section.blocks.join(''), /<(?:script|style)\b|\bdata-ver\b/i, section.id);
+    }
+  }
 });
 
-test('A5 底栏状态条：键名方块出现/消失不得改变那一行的高度', async () => {
-  /* 用户报的抖动：「正在响」右边按键方块一显示，行就变高，方块消失又变低，
-     整行文字上下跳。根因是 .kc 带上下 padding + 边框，比纯文字高，
-     撑高了 .dbad 那行。
-     修法：.dbad 定死高度 + overflow:hidden，.dsp 改 flex 居中，方块尺寸收进行高内。
-     这条测试守住那个「定死的高度」不被人改掉。 */
-  await withPage(async (w, d) => {
-    const bad = d.querySelector('#dock .dbad');
-    const read = d.querySelector('#dockRead');
-    const h = () => w.getComputedStyle(bad).height;
-
-    const empty = h();
-    assert.equal(empty, '24px', '.dbad 应定死 24px 行高（须 ≥ .kc 的 19px 实际高度）');
-    assert.equal(w.getComputedStyle(bad).overflow, 'hidden',
-      '.dbad 应 overflow:hidden，防止方块溢出把行撑开');
-
-    /* 方块出现时高度必须不变 */
-    read.innerHTML = '<i class="kc">C4</i>';
-    assert.equal(h(), empty, '出现 1 个键名方块时行高不应变化');
-
-    read.innerHTML = ['C4', 'E4', 'G4', 'C5', 'E5'].map(n => `<i class="kc">${n}</i>`).join('');
-    assert.equal(h(), empty, '出现 5 个键名方块时行高不应变化');
-
-    /* 消失后也要回到原值 */
-    read.innerHTML = '';
-    assert.equal(h(), empty, '方块消失后行高应恢复原值');
-
-    /* 方块实际高度必须装得进 24px——否则 overflow:hidden 会把它下边框裁掉，
-       「小琴键」的造型就没了（下边框深色键檐是这个视觉的关键） */
-    const dsp = d.querySelector('#dock .dsp');
-    assert.equal(w.getComputedStyle(dsp).display, 'flex',
-      '.dsp 应为 flex 容器，让方块垂直居中而不撑行');
-    assert.equal(w.getComputedStyle(dsp).alignItems, 'center',
-      '.dsp 应让方块垂直居中');
-    /* .dsp 不能有自己的固定高度——它必须由 .dbad 的 24px 决定。
-       jsdom 不做布局，height:100% 解析不出具体值，所以只断言它没写死别的值。
-       真正的守卫是上面那条：.dbad 恒为 24px，而 .dsp 是 .dbad 的直接子元素。 */
-    const dspParent = dsp.parentElement;
-    assert.equal(dspParent, bad, '.dsp 应是 .dbad 的直接子元素（高度由 .dbad 决定）');
-  });
+test('A3 版本号：首页标题、右上角、目录和所有 CSS/JS 缓存参数与 VERSION 一致', () => {
+  const appJs = fs.readFileSync(path.join(ROOT, 'js/cards-app.js'), 'utf8');
+  const version = appJs.match(/const VERSION = \{ v: '(\d+\.\d+)', date: '(\d{2}\.\d{2}\.\d{2})' \}/);
+  assert.ok(version, 'cards-app.js 应有 X.Y 版号和 YY.MM.DD 日期');
+  const text = `V${version[1]} [${version[2]}]`;
+  assert.equal(ENTRY.title, `姐弟厨师团 --- 卡片课 ${text}`);
+  assert.equal(ENTRY.querySelectorAll('[data-ver]').length, 2);
+  for (const selector of ['.top-row .ver.top-version[data-ver]', '#tocOverlay [data-ver]']) {
+    assert.equal(ENTRY.querySelector(selector).textContent.trim(), text, `${selector} 静态版本号应与标题一致`);
+  }
+  for (const asset of ENTRY.querySelectorAll('script[src], link[rel="stylesheet"]')) {
+    const [file, revision] = (asset.src || asset.href).split('?');
+    assert.equal(revision, `v=${version[1]}`, `${file} 应与入口一起刷新缓存`);
+  }
 });
 
-test('A4 版面宽度：段落与卡片内文字必须齐平（宽屏下右边缘都是 --read）', () => {
-  /* 这条防的是"宽屏下元素右边缘对不齐"的老毛病：
-     曾经 .lead 是 790 而 .card 撑到 976，同一条内容带上出现两条右边界。 */
-  const css = fs.readFileSync(path.join(ROOT, 'css/main.css'), 'utf8');
-
-  /* 三个版宽变量必须存在，且数值在合理范围 */
-  /* 注意：正则的捕获组要用 [1] 取，不能把整个 match 数组直接丢给 parseInt */
-  const read = parseInt(css.match(/--read:(\d+)px/)[1], 10);
-  const padC = parseInt(css.match(/--pad-c:(\d+)px/)[1], 10);
-  const padW = parseInt(css.match(/--pad-w:(\d+)px/)[1], 10);
-  assert.ok(read >= 600 && read <= 900, `--read ${read}px 应在 600–900 之间（中文每行 43–64 字）`);
-  assert.ok(padC >= 12 && padC <= 32, `--pad-c ${padC}px 卡片内边距应在 12–32`);
-  assert.ok(padW >= 16 && padW <= 48, `--pad-w ${padW}px 容器内边距应在 16–48`);
-
-  /* --card-out 与 --wrap-out 必须用 calc 从上面三者推导，不能写死数字 */
-  assert.match(css, /--card-out:calc\(var\(--read\) \+ var\(--pad-c\) \* 2\)/,
-    '--card-out 应由 --read 与 --pad-c 推导');
-  assert.match(css, /--wrap-out:calc\(var\(--card-out\) \+ var\(--pad-w\) \* 2\)/,
-    '--wrap-out 应由 --card-out 与 --pad-w 推导');
-
-  /* 关键不变式：内容区宽度 = 卡片文字区 + 2×卡片内边距，
-     所以「段落右边缘」与「卡片内文字右边缘」必然重合 */
-  const inner = read + padC * 2;                 /* .wrap 内容区（= 卡片外框宽） */
-  assert.equal(inner - padC * 2, read,
-    '卡片内文字宽应恰好等于 --read，段落与卡片内文字才能齐平');
-
-  /* .lead / .card / .scene 三者都必须引用变量，不许出现游离的写死数字 */
-  assert.match(css, /\.lead\{[^}]*max-width:var\(--read\)/, '.lead 应引用 var(--read)');
-  assert.match(css, /\.card\{[^}]*padding:22px var\(--pad-c\)/, '.card 应引用 var(--pad-c)');
-  assert.match(css, /\.scene\{[^}]*padding:14px var\(--pad-c\)/, '.scene 应引用 var(--pad-c)');
-  /* .wrap 也要引用，不能写死 max-width */
-  assert.match(css, /\.wrap\{[^}]*max-width:var\(--wrap-out\)/, '.wrap 应引用 var(--wrap-out)');
-
-  /* 左缘不变式：标题/引导语/h3 必须缩进 --pad-c，否则右边缘永远对不上卡片文字。
-     （段落是 .wrap 直接子、左缘 0；卡片文字有 --pad-c 的左内边距。只对齐宽度没用，
-       起点不同 → 右边缘必然错开一个 --pad-c。这是本次踩过的坑） */
-  assert.match(css, /\.lead\{[^}]*margin:[^}]*var\(--pad-c\)/,
-    '.lead 左缘必须缩进 var(--pad-c)，否则与卡片内文字右边缘错开');
-  assert.match(css, /\.sec-head\{[^}]*margin:[^}]*var\(--pad-c\)/,
-    '.sec-head 左缘应与卡片文字一致');
-  assert.match(css, /^h3\{[^}]*margin:[^}]*var\(--pad-c\)/m,
-    'h3 左缘应与卡片文字一致');
-
-  /* 常见游离写法（段落与卡片用不同写死宽度）直接判失败 */
-  assert.doesNotMatch(css, /\.lead\{[^}]*max-width:\d+px/, '.lead 不应写死像素宽度');
-  assert.doesNotMatch(css, /\.wrap\{[^}]*max-width:\d+px/, '.wrap 不应写死 max-width');
-});
-
-test('A2 拆分不改变内容：原内联 <style>/<script> 块已不在 HTML 里', () => {
-  // 只允许出现"外链"形态：<link> 与 <script src=...>，不允许内联样式/脚本块
-  assert.doesNotMatch(HTML, /<style>[\s\S]*?<\/style>/, '不应再有内联 <style> 块');
-  assert.doesNotMatch(HTML, /<script>[\s\S]*?<\/script>/, '不应再有内联 <script> 块');
-  assert.ok(HTML.includes('<script src="js/app.js"></script>'), '脚本应全部外链');
-});
-
-/* -------------------------------------------------------------------------- *
- * B. 页面装配结果（真实执行全部脚本后的 DOM）
- * -------------------------------------------------------------------------- */
-
-test('B1 导航与章节：17 个导航链接与 17 个 section 一一对应', async () => {
-  await withPage((w, d) => {
-    /* 只数指向本页的锚点链接：目录里还有一条 .navswitch 指向姊妹篇，
-       它不是章节，混进来会让"17 对 17"这条守恒律失效 */
-    const links = [...d.querySelectorAll('#nav a[href^="#"]')];
-    const sections = [...d.querySelectorAll('section')];
-    assert.equal(links.length, 17);
-    assert.equal(sections.length, 17);
-    /* 节号必须从 00 数到 16、无重号：插节时最容易漏改的就是这里 */
-    assert.deepEqual([...d.querySelectorAll('.sec-num')].map(e => e.textContent),
-      ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15','16'],
-      '正文节号必须 00–16 连续');
-    for (const l of links) {
-      const id = l.getAttribute('href').slice(1);
-      assert.ok(d.getElementById(id), `导航目标 #${id} 应存在`);
+test('A4 表格自适应拆页：保留原表头和交互，宽表字段对应，逐页读到的原行不重不漏', async () => {
+  await withCardsPage(async (w, d) => {
+    const c = w.__CARDS__, body = d.querySelector('#cardBody');
+    for (const [id, section, selector, total] of [
+      ['theory', 's-halfnote', '#ivTable', 13],
+      ['instrument', 's-speed', '#speedTable tbody', 46],
+      ['lyric', 's-album', '#storyTable', 8],
+    ]) {
+      c.jumpToSection(section, id);
+      const tbody = body.querySelector(selector), table = tbody.closest('table');
+      const rows = [...tbody.rows], header = table.tHead;
+      assert.equal(rows.length, total, `${id} 卡片中应包含完整表格`);
+      assert.ok(table.parentElement.matches('.tscroll') && header, `${id} 表格结构`);
+      // jsdom 不排版。让每行占约四分之一屏，只提供量高结果，拆页和定位仍由应用执行。
+      const unit = d.querySelector('#stage').clientHeight / 4;
+      const visible = row => !row.closest('.off-page');
+      for (const row of rows) row.getBoundingClientRect = () => ({ height: unit });
+      for (let el = table; el !== body; el = el.parentElement) {
+        el.getBoundingClientRect = () => ({ height: rows.filter(visible).length * unit });
+      }
+      w.dispatchEvent(new w.CustomEvent('cards:resize-content', { detail: { target: rows.at(-1) } }));
+      assert.ok(body.contains(rows.at(-1)) && visible(rows.at(-1)), `${id} 重排应定位到目标行`);
+      if (id === 'theory') {
+        const first = nextCardNote(w, '音程表末行');
+        rows.at(-1).click();
+        assert.equal(await first, 60, '翻到续页后原行仍可试听');
+      } else {
+        const labels = [...header.rows[0].cells].map(th => th.textContent.trim());
+        for (const row of rows) {
+          assert.deepEqual([...row.querySelectorAll('.field-label')].map(el => el.textContent), labels,
+            `${id} 重排后每行的字段名应恰好对应一份表头`);
+          assert.equal(row.querySelectorAll('.field-value').length, labels.length, '所有字段都要保留值');
+        }
+      }
+      const { start, count } = c.layout.chapters.get(section);
+      const seen = [];
+      let parts = 0;
+      for (let i = start; i < start + count; i++) {
+        c.goToPage(i);
+        const slice = [...body.querySelectorAll(`${selector} > tr`)].filter(visible);
+        if (slice.length) {
+          parts++;
+          assert.ok(body.contains(header) && visible(header), `${id} 续页保留原表头`);
+          seen.push(...slice.map(row => rows.indexOf(row)));
+        }
+      }
+      assert.ok(parts > 1, `${id} 长表不能挤在一页`);
+      assert.deepEqual(seen, rows.map((_, i) => i), `${id} 每行只出现一次，不能克隆或调换顺序`);
     }
   });
 });
 
+test('A5 底栏状态条：手动点键和多音高亮同步，翻页和停止清空读数', async () => {
+  await withCardsPage(async (w, d) => {
+    w.__CARDS__.jumpToSection('s-start');
+    const stop = d.querySelector('#pianoStop');
+    const read = () => [...d.querySelectorAll('#pianoDock #noteReadout #dockRead .kc')].map(el => el.textContent);
+    assert.ok(stop.disabled);
+    const tap = nextCardNote(w, '底栏点键');
+    drag(d.querySelector('#piano [data-m="60"]'), 0, 0);
+    assert.equal(await tap, 60);
+    assert.deepEqual(read(), ['C4']);
+    assert.equal(stop.disabled, false);
+    w.__CARDS__.jumpToSection('s-chord');
+    assert.deepEqual(read(), []);
+    d.querySelector('#cardBody #progPlay').click();
+    await sleep(150);
+    const lit = [...d.querySelectorAll('#piano .flash')].sort((a, b) => a.dataset.m - b.dataset.m);
+    assert.ok(lit.length >= 3, '和弦应同时点亮多个键');
+    assert.deepEqual(read(), lit.map(key => key.getAttribute('aria-label')), '读数按音高排列');
+    stop.click();
+    assert.deepEqual(read(), []);
+    assert.equal(d.querySelectorAll('#piano .flash').length, 0);
+    assert.ok(stop.disabled);
+  });
+});
+
+/* -------------------------------------------------------------------------- *
+ * B. 单课装配与卡片入口对账
+ * -------------------------------------------------------------------------- */
+
+function assertSections(d, id, count) {
+  const sections = [...d.querySelectorAll('section')];
+  assert.equal(sections.length, count, `${id} 章节总数`);
+  assert.equal(new Set(sections.map(s => s.id)).size, count, '章节锚点不得重复');
+  const generated = courses.find(course => course.id === id).sections;
+  assert.equal(generated.length, count, `${id} 生成数据章节总数`);
+  sections.forEach((section, i) => {
+    const { id, num, title } = generated[i];
+    assert.match(section.id, /^s-/);
+    assert.equal(section.querySelector('.sec-num').textContent.trim(), String(i).padStart(2, '0'), '节号必须从 00 连续');
+    assert.equal(id, section.id, '卡片与源章节顺序、锚点一致');
+    assert.equal(num, section.querySelector('.sec-num').textContent.trim(), id);
+    assert.equal(title, section.querySelector('.sec-head h2').textContent.replace(/\s+/g, ' ').trim(), id);
+  });
+}
+
+function assertTables(d) {
+  const tables = [...d.querySelectorAll('table')];
+  assert.ok(tables.length, '课程中应有表格');
+  for (const table of tables) {
+    const cols = table.querySelectorAll('thead th').length;
+    const rows = [...table.querySelectorAll('tbody > tr')];
+    assert.ok(table.parentElement.matches('.tscroll'), '每张表都要有独立的拆页边界');
+    assert.equal(table.parentElement.classList.contains('wide'), cols >= 4, `${cols} 列表的宽表标记`);
+    assert.ok(rows.length, '表格必须保留正文行');
+    for (const row of rows) assert.equal(row.cells.length, cols || rows[0].cells.length, '行内字段数必须一致');
+  }
+}
+
+test('B1 乐理课装配：17 节与生成卡片的章节锚点、节号、标题一一对应', async () => {
+  await withTheory((w, d) => assertSections(d, 'theory', 17));
+});
+
 test('B2 两架键盘：第 00 节 C4–B5 = 14 白 + 10 黑；常驻钢琴 C3–D7 = 30 白 + 21 黑', async () => {
-  await withPage((w, d) => {
-    const kb = d.querySelector('#kb');
-    assert.equal(kb.querySelectorAll('.wk').length, 14, '#kb 白键应固定两个八度');
-    assert.equal(kb.querySelectorAll('.bk').length, 10, '#kb 黑键');
-    assert.equal(kb.querySelector('.wk[data-m="60"]') ? 1 : 0, 1, '#kb 最低音应是 C4(60)');
-    assert.equal(kb.querySelector('.wk[data-m="83"]') ? 1 : 0, 1, '#kb 最高音应是 B5(83)');
-    const dock = d.querySelector('#dockKb');
-    assert.equal(dock.querySelectorAll('.wk').length, 30, '#dockKb 白键：C3–B6 四个八度 + C7/D7');
-    assert.equal(dock.querySelectorAll('.bk').length, 21, '#dockKb 黑键');
-    assert.equal(dock.querySelector('.wk[data-m="48"]') ? 1 : 0, 1, '#dockKb 最低音应是 C3(48)');
-    assert.equal(dock.querySelector('.wk[data-m="98"]') ? 1 : 0, 1, '#dockKb 最高音应是 D7(98)');
-    // 没有任何键画到 D7 以上
-    const maxM = Math.max(...[...dock.querySelectorAll('.wk,.bk')].map(el => +el.dataset.m));
-    assert.equal(maxM, 98, '常驻钢琴最高音 = D7(98)');
+  await withCardsPage((w, d) => {
+    w.__CARDS__.jumpToSection('s-start');
+    for (const [selector, whites, blacks, lo, hi] of [
+      ['#cardBody #kb', 14, 10, 60, 83], ['#pianoDock #piano', 30, 21, 48, 98],
+    ]) {
+      const kb = d.querySelector(selector);
+      assert.equal(kb.querySelectorAll('.wk').length, whites, `${selector} 白键`);
+      assert.equal(kb.querySelectorAll('.bk').length, blacks, `${selector} 黑键`);
+      assert.ok(kb.querySelector(`.wk[data-m="${lo}"]`) && kb.querySelector(`.wk[data-m="${hi}"]`));
+      const pitches = [...kb.querySelectorAll('.wk,.bk')].map(el => +el.dataset.m).sort((a, b) => a - b);
+      assert.deepEqual(pitches, Array.from({ length: hi - lo + 1 }, (_, i) => lo + i), `${selector} 音域连续且无越界键`);
+    }
   });
 });
 
 test('B3 各节装配数量：表格行数 / chips 数 / SVG 方块数', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const n = (sel, root = d) => root.querySelectorAll(sel).length;
     // 表格
     assert.equal(n('#ivTable tr'), 13, '音程表 12+1 行');
@@ -441,17 +447,7 @@ test('B3 各节装配数量：表格行数 / chips 数 / SVG 方块数', async (
     assert.equal(n('#chordKey option'), 7, '级数和弦调性下拉');
     assert.equal(n('#ivRoot option'), 13, '音程起点 C4–C5');
     assert.equal(n('#ivTop option'), 25, '音程终点 C4–C6');
-    // 窄屏表格横滑：每张表都要套在 .tscroll 里。
-    // 不套的话，390px 下表格的 min-content 超过容器，最后一列直接被裁掉——
-    // 而 500px 以上完全看不出来，所以必须靠断言守着。
-    const tbls = [...d.querySelectorAll('table')];
-    assert.ok(tbls.length > 0, '页面里得有表');
-    tbls.forEach(t => {
-      assert.ok(t.parentNode.classList.contains('tscroll'), '每张表都要套 .tscroll');
-      const cols = t.querySelectorAll('thead th').length;
-      assert.equal(t.parentNode.classList.contains('wide'), cols >= 4,
-        `列数 ${cols} 的表，wide 标记必须与"≥4 列"一致`);
-    });
+    assertTables(d);
     // 和弦进行/终止式条
     assert.equal(n('#progStrip > div'), 4, '默认进行 I–V–vi–IV 四块');
     assert.equal(n('#cadStrip > div'), 2, '默认终止 V→I 两块');
@@ -459,7 +455,7 @@ test('B3 各节装配数量：表格行数 / chips 数 / SVG 方块数', async (
 });
 
 test('B4 SVG 示意图方块数量与结构', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const rects = sel => d.querySelectorAll(sel + ' rect').length;
     assert.equal(rects('#ladderMajor'), 8, '大调图 7 音 + 八度列');
     assert.equal(rects('#ladderMinor'), 8, '小调图');
@@ -485,7 +481,7 @@ test('B4 SVG 示意图方块数量与结构', async () => {
  * -------------------------------------------------------------------------- */
 
 test('C1 音高换算：noteName / midiOct / f', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { noteName, midiOct, f } = w.__MT__;
     assert.equal(noteName(60), 'C4');
     assert.equal(noteName(61), 'C♯4');
@@ -564,7 +560,7 @@ test('C1c 中国五声五调式：必须是同一音集 {do,re,mi,sol,la} 换主
 });
 
 test('C2 三和弦拼装：triad / chordLabel', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { triad, chordLabel, M_OF } = w.__MT__;
     const ionian = M_OF('ionian'), aeolian = M_OF('aeolian');
     // 注意：页面 realm 的数组要 spread 成测试 realm 数组再深比较
@@ -593,7 +589,7 @@ test('C2 三和弦拼装：triad / chordLabel', async () => {
 });
 
 test('C3 音名拼写：spellUp 大三度=E、小三度=E♭（不能写成 D♯）', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { spellUp } = w.__MT__;
     assert.equal(spellUp(0, 2, 4), 'E', 'C 上方大三度');
     assert.equal(spellUp(0, 2, 3), 'E♭', 'C 上方小三度');
@@ -607,7 +603,7 @@ test('C3 音名拼写：spellUp 大三度=E、小三度=E♭（不能写成 D♯
  * -------------------------------------------------------------------------- */
 
 test('D1 调式数据：7 个调式半音结构合法', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { M_OF } = w.__MT__;
     for (const id of ['ionian', 'dorian', 'phrygian', 'lydian', 'mixolydian', 'aeolian', 'locrian', 'penta']) {
       const m = M_OF(id);
@@ -628,7 +624,7 @@ test('D1 调式数据：7 个调式半音结构合法', async () => {
 });
 
 test('D2 场景数据：91 张配方卡片引用合法的调式/音区/织体/噪声', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { SCENES, DIMS, TEX, TONES, NOISES, M_OF } = w.__MT__;
     const d = w.document;
     const dimIds = [...DIMS.map(x => x.id)];
@@ -670,7 +666,7 @@ test('D3 歌词数据：十三辙合法、声调严格镜像、倒字必须是�
    *   ① 倒字版 = 顺字版的镜像（起点与终点对调）
    *   ② 两版平均音高差 ≤1 半音（否则听众会把"倒字"误认成"换了个调"）
    * 数据一改就可能悄悄破坏它们，所以必须拿函数输出对账，而不是看注释。 */
-  await withPage((w) => {
+  await withTheory((w) => {
     const { RHYMES, TONE_SHAPE, LYRIC_LINES, LYRIC_BREATH, ALBUM_RHYMES, toneEvents, midiOct } = w.__MT__;
 
     /* ① 十三辙：13 个、名字不重复、按响度单调不增 */
@@ -752,7 +748,7 @@ test('D3 歌词数据：十三辙合法、声调严格镜像、倒字必须是�
  * -------------------------------------------------------------------------- */
 
 test('E1 播放音阶：出声链路 + 键盘闪灯 + "正在响"读出区', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     d.querySelector('#playScaleBtn').click();
     await sleep(200);   // 首音 at≈0.06s，flash 时长 500ms
     // 键盘上 C4（midi 60）应变琥珀闪灯
@@ -770,7 +766,7 @@ test('E1 播放音阶：出声链路 + 键盘闪灯 + "正在响"读出区', asy
 });
 
 test('E2 和弦进行：点播放后第一块高亮、按钮变"播放中"', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     d.querySelector('#progPlay').click();
     await sleep(150);
     assert.match(d.querySelector('#progPlay').textContent, /播放中/);
@@ -781,7 +777,7 @@ test('E2 和弦进行：点播放后第一块高亮、按钮变"播放中"', asy
 });
 
 test('E3 各节播放按钮点击不报错（音程表/术语 chips/场景卡片）', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     d.querySelector('#ivTable tr').click();            // 音程试听
     await sleep(30);
     d.querySelector('#tempoChips .chip').click();      // 速度术语
@@ -805,7 +801,7 @@ test('E3 各节播放按钮点击不报错（音程表/术语 chips/场景卡片
 });
 
 test('E4 换调联动：rootSel / modeSel 改变后键盘亮键与说明同步', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     const root = d.querySelector('#rootSel');
     root.value = '5';   // F
     root.dispatchEvent(new w.Event('change', { bubbles: true }));
@@ -826,7 +822,7 @@ test('E4 换调联动：rootSel / modeSel 改变后键盘亮键与说明同步',
 });
 
 test('E5 移调 chips / 转调 chips / 七和弦 chips 切换内容', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     d.querySelector('#keyChips .chip:nth-child(2)').click();   // G 大调
     assert.match(d.querySelector('#keyNow').textContent, /G 大调/);
     assert.equal(d.querySelector('#keyShift').value, '-5');
@@ -838,24 +834,30 @@ test('E5 移调 chips / 转调 chips / 七和弦 chips 切换内容', async () =
   });
 });
 
-test('E6 底栏钢琴收起/展开 + 空格停止', async () => {
-  await withPage(async (w, d) => {
-    d.querySelector('#dockBtn').click();
-    assert.ok(d.querySelector('#dock').classList.contains('hide'));
-    assert.equal(d.querySelector('#dockBtn').textContent, '展开钢琴');
-    d.querySelector('#dockBtn').click();
-    assert.ok(!d.querySelector('#dock').classList.contains('hide'));
-    // 空格 = 全站停止
-    d.querySelector('#progPlay').click();
-    await sleep(80);
-    d.dispatchEvent(new w.KeyboardEvent('keydown', { code: 'Space', bubbles: true, cancelable: true }));
-    await sleep(30);
-    assert.equal(w.__MT__.live.size, 0, '空格后应全部停止');
+test('E6 乐理课显示常驻钢琴，空格停止；切课收起，切回恢复', async () => {
+  await withCardsPage(async (w, d) => {
+    const c = w.__CARDS__, dock = d.querySelector('#pianoDock');
+    c.jumpToSection('s-chord');
+    assert.equal(dock.hidden, false);
+    const first = nextCardNote(w, '和弦进行');
+    d.querySelector('#cardBody #progPlay').click();
+    await first;
+    assert.ok(dock.querySelector('.flash') && dock.querySelector('.kc'), '先确认确实有播放中的音');
+    const space = new w.KeyboardEvent('keydown', { key: ' ', code: 'Space', bubbles: true, cancelable: true });
+    d.body.dispatchEvent(space);
+    assert.ok(space.defaultPrevented, '全局快捷键应接管空格');
+    assert.equal(d.querySelectorAll('.flash,.playing,.card-note-lit,#dockRead .kc').length, 0, '空格后应全部停止');
+    assert.equal(d.querySelector('#pianoStop').disabled, true);
+    for (const id of ['instrument', 'lyric', 'theory']) {
+      d.querySelector(`#courseTabs [data-course="${id}"]`).click();
+      assert.equal(dock.hidden, id !== 'theory', `${id} 底栏钢琴的显隐`);
+    }
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-chord');
   });
 });
 
 test('E7 节拍器：开始后第一拍圆点高亮，停止后熄灭', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     d.querySelector('#metPlay').click();
     await sleep(400);   // 首拍排程在 currentTime+0.1s
     assert.ok(d.querySelector('#metBeatsDots .beat').classList.contains('hit'), '节拍器应点亮拍点');
@@ -865,97 +867,288 @@ test('E7 节拍器：开始后第一拍圆点高亮，停止后熄灭', async ()
   });
 });
 
-test('E8 版本号：applyVersion 把版本号写进标签页标题与页面两处标题', async () => {
-  await withPage((w, d) => {
-    const want = /\d+\.\d+ \[(\d{2}\.\d{2}\.\d{2})\]/;
-    assert.match(d.title, want, `标签页标题应含版本号，实际「${d.title}」`);
-    const date = d.title.match(want)[1];
-    assert.match(d.title, /^姐弟厨师团 --- 乐理课 V/, '标签页标题应保持原有前缀');
-    /* 页面两处标题都要被写上，且版本号 <b> 加粗（斜体由 CSS 管） */
-    const nodes = d.querySelectorAll('[data-ver]');
-    assert.equal(nodes.length, 2, '应有 2 处版本号节点');
-    nodes.forEach((el, i) => {
-      assert.ok(el.querySelector('b'), `第 ${i + 1} 处版本号应带 <b>（加粗）`);
-      assert.equal(el.querySelector('b').textContent, 'V' + d.title.match(/V([\d.]+)/)[1],
-        `第 ${i + 1} 处版本号应与标签页一致`);
-      assert.ok(el.textContent.includes(`[${date}]`), `第 ${i + 1} 处应含日期`);
-    });
-    /* 页头导语下方与侧栏 brand 都要在 */
-    assert.ok(d.querySelector('.hero-ver [data-ver], .hero .hero-ver[data-ver]'),
-      '页头导语下方应有版本号');
-    assert.ok(d.querySelector('#nav .brand [data-ver]'), '侧栏 brand 应含版本号');
-    /* 页头不再重复放 h1（标题已画在插图里） */
-    assert.equal(d.querySelectorAll('.hero h1').length, 0,
-      '页头不应再有 h1（标题已画在羊皮纸插图内）');
-    /* 版本号要在导语下方、右对齐 */
-    const hv = d.querySelector('.hero-ver');
-    assert.ok(hv && /right/.test(w.getComputedStyle(hv).textAlign), '页头版本号应右对齐');
-    const intro = d.querySelector('.hero .intro');
-    assert.ok(intro && hv && (intro.compareDocumentPosition(hv) & w.Node.DOCUMENT_POSITION_FOLLOWING),
-      '版本号应排在导语段落之后');
+test('E8 运行时版本：切课和打开目录后，右上角与目录仍显示标签页的版本和日期', async () => {
+  await withCardsPage((w, d) => {
+    const text = ENTRY.title.match(/V\d+\.\d+ \[\d{2}\.\d{2}\.\d{2}\]/)[0];
+    for (const course of courses) {
+      d.querySelector(`#courseTabs [data-course="${course.id}"]`).click();
+      d.querySelector('#tocBtn').click();
+      assert.equal(d.title, ENTRY.title);
+      assert.equal(d.querySelectorAll('[data-ver]').length, 2);
+      const top = d.querySelector('.top-row .ver.top-version[data-ver]');
+      assert.equal(top, d.querySelector('#courseTabs').nextElementSibling, '版本紧跟切课按钮');
+      assert.equal(top.closest('button,a'), null, '版本号不是跳转链接');
+      assert.equal(top.textContent.trim(), text);
+      assert.equal(d.querySelector('#tocOverlay [data-ver]').textContent.trim(), text);
+      assert.equal(d.querySelector('#sourceBtn, .source-link'), null);
+      d.querySelector('#tocClose').click();
+    }
   });
 });
 
-test('A6 双页互链：两页各在页头之上指对方，且作词课用上了自己的插图', async () => {
-  /* 乐理课 → 作词课 */
-  await withPage((w, d) => {
-    const link = d.querySelector('.wrap > .pageswitch a');
-    assert.ok(link, '乐理课顶部应有互链');
-    assert.equal(link.getAttribute('href'), 'lyric.html', '应指向 lyric.html');
-    assert.equal(d.querySelectorAll('.pageswitch').length, 1, '每页只放一条互链');
-    const hero = d.querySelector('.hero');
-    assert.ok(link.compareDocumentPosition(hero) & w.Node.DOCUMENT_POSITION_FOLLOWING,
-      '互链必须排在页头之前（页面最顶上）');
-    assert.match(d.querySelector('.hero img').getAttribute('src'), /hero-art\.png$/,
-      '乐理课页头仍用自己的插图');
-  });
-  /* 作词课 → 乐理课 */
-  await withLyricPage((w, d) => {
-    const link = d.querySelector('.wrap > .pageswitch a');
-    assert.ok(link, '作词课顶部应有互链');
-    assert.equal(link.getAttribute('href'), 'index.html', '应指回 index.html');
-    const hero = d.querySelector('.hero');
-    assert.ok(link.compareDocumentPosition(hero) & w.Node.DOCUMENT_POSITION_FOLLOWING,
-      '互链必须排在页头之前');
-    /* 页头插图：两页各有自己的那一张，标题都画在图里 */
-    const img = d.querySelector('.hero img');
-    assert.ok(img, '作词课页头应有插图');
-    assert.match(img.getAttribute('src'), /hero-lyrics\.png$/, '应使用 hero-lyrics.png');
-    assert.equal(d.querySelectorAll('.hero h1').length, 0,
-      '标题已画在插图里，页头不应再有 h1（与乐理课一致）');
-    assert.ok(d.querySelector('.hero .hero-ver[data-ver]'), '页头版本号不能因为换版式丢掉');
+test('A6 顶栏切课：三门课共用封面结构，各用自己的插图、导语和开始按钮', async () => {
+  await withCardsPage((w, d) => {
+    const c = w.__CARDS__, tabs = [...d.querySelectorAll('#courseTabs button')];
+    assert.deepEqual(tabs.map(el => el.dataset.course), courses.map(course => course.id));
+    for (const [i, course] of courses.entries()) {
+      const tab = tabs[i];
+      tab.click();
+      assert.equal(c.courseId, course.id);
+      assert.equal(tab.textContent, course.title);
+      assert.deepEqual(tabs.filter(el => el.matches('.on[aria-pressed="true"]')), [tab]);
+      assert.equal(c.pageIndex, 0);
+      assert.ok(d.querySelector('#cardHeading').hidden && d.querySelector('#prevBtn').disabled);
+      const cover = d.querySelector('#cardBody [data-cover]');
+      assert.equal(cover.querySelector('.cover-art img').getAttribute('src'), course.cover);
+      assert.equal(cover.querySelector('h1').textContent, course.title);
+      assert.equal(cover.querySelector('.cover-subtitle').textContent, course.subtitle);
+      assert.equal(cover.querySelector('.cover-intro').textContent, course.intro);
+      assert.ok(cover.querySelector('.cover-kicker').textContent.includes(`${course.sections.length} 节`));
+      cover.querySelector('[data-cover-start]').click();
+      assert.equal(c.pageIndex, 1);
+      assert.equal(c.layout.pages[c.pageIndex].sectionId, course.sections[0].id);
+      assert.equal(d.querySelector('#cardHeading').hidden, false);
+      assert.equal(d.querySelector('#sectionTitle').textContent, course.sections[0].title);
+      assert.equal(d.querySelector('#cardBody [data-cover]'), null);
+    }
   });
 });
 
-test('A7 目录互链：两页的目录里各有一条指对方的入口，且不会被当成当前节点亮', async () => {
-  /* 顶部那条 .pageswitch 只在页面最顶端可见。目录是 fixed 的，
-     所以必须再有一条——否则滚到第 9 节以后想换课就得先滚回顶端。 */
-
-  await withPage((w, d) => {
-    const sw = d.querySelector('#nav a.navswitch');
-    assert.ok(sw, '乐理课目录里应有互链');
-    assert.equal(sw.getAttribute('href'), 'lyric.html', '应指向 lyric.html');
-    /* 位置：必须在第一个章节链接之前，否则要往下翻才看得见 */
-    const firstSec = d.querySelector('#nav a[href^="#"]');
-    assert.ok(sw.compareDocumentPosition(firstSec) & w.Node.DOCUMENT_POSITION_FOLLOWING,
-      '互链必须排在章节链接之前');
-    /* 它是外链，不该被滚动高亮逻辑当成"当前节"——高亮只认锚点链接 */
-    const spy = [...d.querySelectorAll('#nav a.on')];
-    assert.equal(spy.length, 0, '初始状态不应有任何链接被点亮');
+test('A7 三课目录：封面和各章一一对应；预览不切课，选章才跳转并更新当前位置', async () => {
+  await withCardsPage((w, d) => {
+    const c = w.__CARDS__, overlay = d.querySelector('#tocOverlay');
+    c.jumpToSection('s-penta');
+    d.querySelector('#tocBtn').click();
+    assert.equal(overlay.hidden, false);
+    assert.equal(d.querySelector('#cardsApp').inert, true);
+    assert.deepEqual([...d.querySelectorAll('#tocCourses button')].map(el => el.dataset.course), courses.map(course => course.id));
+    for (const course of courses) {
+      d.querySelector(`#tocCourses [data-course="${course.id}"]`).click();
+      assert.equal(c.courseId, 'theory');
+      assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-penta', '预览其他目录不能改变阅读点');
+      assert.equal(d.querySelector('#tocCourses [aria-pressed="true"]').dataset.course, course.id);
+      const buttons = [...d.querySelectorAll('#tocList button')];
+      assert.deepEqual(buttons.map(el => el.dataset.section), ['__cover__', ...course.sections.map(s => s.id)]);
+      assert.deepEqual(buttons.filter(el => el.matches('.current[aria-current="location"]')).map(el => el.dataset.section),
+        [course.id === 'theory' ? 's-penta' : '__cover__']);
+      course.sections.forEach(({ num, title }, i) => {
+        assert.equal(buttons[i + 1].querySelector('.n').textContent, num);
+        assert.ok(buttons[i + 1].querySelector('.t').textContent.startsWith(title), title);
+      });
+    }
+    d.querySelector('#tocList [data-section="s-album"]').click();
+    assert.ok(overlay.hidden && !d.querySelector('#cardsApp').inert);
+    assert.equal(c.courseId, 'lyric');
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-album');
+    assert.equal(d.querySelector('#sectionNo').textContent, '14');
+    d.querySelector('#tocBtn').click();
+    assert.equal(d.querySelector('#tocList [aria-current="location"]').dataset.section, 's-album');
+    d.querySelector('#tocList [data-section="__cover__"]').click();
+    assert.equal(c.pageIndex, 0);
   });
+});
 
-  await withLyricPage((w, d) => {
-    const sw = d.querySelector('#nav a.navswitch');
-    assert.ok(sw, '作词课目录里应有互链');
-    assert.equal(sw.getAttribute('href'), 'index.html', '应指回 index.html');
-    const firstSec = d.querySelector('#nav a[href^="#"]');
-    assert.ok(sw.compareDocumentPosition(firstSec) & w.Node.DOCUMENT_POSITION_FOLLOWING,
-      '互链必须排在章节链接之前');
+test('A10 卡片数据：三课封面、章节数量与所有正文链接均指向单入口中的实际目标', () => {
+  const expected = [
+    ['theory', '乐理课', 'assets/images/hero-art.png', 17],
+    ['instrument', '乐器课', 'assets/images/hero-instrument.png', 16],
+    ['lyric', '作词课', 'assets/images/hero-lyrics.png', 16],
+  ];
+  assert.deepEqual(courses.map(c => [c.id, c.title, c.cover, c.sections.length]), expected);
+  for (const course of courses) {
+    assert.ok(!Object.hasOwn(course, 'source'), '卡片不应保留独立页面地址');
+    for (const section of course.sections) assert.ok(section.blocks.length > 0, `${course.id}/${section.id} 不能是空章`);
+    const content = JSDOM.fragment(course.sections.flatMap(s => s.blocks).join(''));
+    for (const link of content.querySelectorAll('a[href]')) {
+      const href = link.getAttribute('href');
+      assert.match(href, /^#(?:s-|t-|c=)/, '正文只能通过章节、术语或跨课程锚点跳转');
+      if (href.startsWith('#t-')) {
+        assert.ok(content.getElementById(href.slice(1)), `${href} 术语目标应存在`);
+      } else {
+        const params = new URLSearchParams(href.slice(1));
+        const target = href.startsWith('#s-') ? course : courses.find(c => c.id === params.get('c'));
+        const section = href.startsWith('#s-') ? href.slice(1) : params.get('s');
+        assert.ok(target?.sections.some(s => s.id === section), `${course.title} 链接 ${href} 应能定位到目标章节`);
+      }
+    }
+  }
+});
+
+test('A11 卡片课：当前课程与三课页码可独立保存并恢复', async () => {
+  let saved = '';
+  await withCardsPage((w) => {
+    w.__CARDS__.jumpToSection('s-penta');
+    w.__CARDS__.switchCourse('lyric');
+    w.__CARDS__.jumpToSection('s-school');
+    w.__CARDS__.switchCourse('instrument');
+    w.__CARDS__.goToPage(2);
+    saved = w.localStorage.getItem('mt.cards.v2');
+    const state = JSON.parse(saved);
+    assert.equal(state.currentId, 'instrument', '切课后保存当前课程');
+    assert.equal(state.instrument.page, 2, '保存乐器课当前位置');
+    assert.equal(state.theory.sectionId, 's-penta', '切课不覆盖乐理课进度');
+    assert.equal(state.lyric.sectionId, 's-school', '切课不覆盖作词课进度');
+  });
+  await withCardsPage((w) => {
+    assert.equal(w.__CARDS__.courseId, 'instrument', '重新打开时恢复上次课程');
+    assert.equal(w.__CARDS__.pageIndex, 2, '重新打开时恢复该课页码');
+    for (const [id, sectionId] of [['lyric', 's-school'], ['theory', 's-penta'], ['instrument', 's-all']]) {
+      w.document.querySelector(`#courseTabs [data-course="${id}"]`).click();
+      assert.equal(w.__CARDS__.layout.pages[w.__CARDS__.pageIndex].sectionId, sectionId);
+    }
+  }, { 'mt.cards.v2': saved });
+});
+
+test('A12 卡片课：乐理按钮播放时保留状态并点亮底部钢琴', async () => {
+  await withCardsPage(async (w, d) => {
+    w.__CARDS__.goToPage(1);
+    const action = d.querySelector('#cardBody #playScaleBtn');
+    assert.ok(action && action.onclick, '第一节的音阶按钮应已绑定');
+    const up = nextCardNote(w, '上行音阶');
+    action.click();
+    assert.ok(action.classList.contains('playing'), '播放启动后按钮保持 playing 状态');
+    assert.equal(await up, 60);
+    assert.ok(d.querySelector('#piano .flash[data-m="60"]'));
+    assert.ok(d.querySelector('#cardBody #kb .flash[data-m="60"]'));
+    assert.equal(d.querySelector('#noteReadout').textContent, 'C4');
+    const down = nextCardNote(w, '下行音阶');
+    d.querySelector('#playScaleDownBtn').click();
+    assert.equal(await down, 83, '下行应从第二个八度的最高音开始，不能播放小调旋律');
+    w.__CARDS__.prevPage();
+    assert.equal(d.querySelectorAll('.card-action.playing,.card-note-lit,.flash').length, 0, '翻页清除上一页视觉状态');
+    assert.equal(d.querySelector('#noteReadout').textContent, '');
+  });
+});
+
+test('A13 卡片课：乐理控件可换调，按钮、图示、键盘同步，打开目录会中断排程', async () => {
+  await withCardsPage(async (w, d) => {
+    const c = w.__CARDS__;
+    const body = d.querySelector('#cardBody');
+    const play = async (selector, expected, symbol) => {
+      const button = body.querySelector(selector);
+      assert.ok(button, `缺少 ${selector}`);
+      const first = nextCardNote(w, selector);
+      button.click();
+      const midi = await first;
+      if (expected != null) assert.equal(midi, expected);
+      assert.ok(button.classList.contains('playing'), `${selector} 应显示播放状态`);
+      assert.ok(d.querySelector(`#piano [data-m="${midi}"].flash`), `${selector} 的琴键必须点亮`);
+      if (symbol) assert.ok(body.querySelector(symbol), `${selector} 的图示必须点亮`);
+    };
+    c.jumpToSection('s-start');
+    const root = body.querySelector('#rootSel');
+    root.value = '2'; root.dispatchEvent(new w.Event('change', { bubbles: true }));
+    assert.equal(d.querySelectorAll('#piano .wk').length, 30);
+    assert.equal(d.querySelectorAll('#piano .bk').length, 21);
+    assert.ok(d.querySelector('#piano [data-m="48"]'), '切换主音不会改变底栏的绝对音域');
+    c.jumpToSection('s-penta');
+    await play('[data-play="penta"]', 62, '#ladderPenta [data-note="62"].card-note-lit');
+    c.openToc();
+    assert.equal(d.querySelectorAll('#tocList button').length, 18, '封面加 17 个章节');
+    await sleep(380);
+    assert.equal(d.querySelectorAll('.playing,.flash,.lit,.card-note-lit').length, 0, '已停止的下一个音不应再亮');
+    c.closeToc();
+    c.jumpToSection('s-halfnote');
+    await play('#ivPlay', 60);
+    c.jumpToSection('s-chord');
+    await play('[data-play="triadMaj"]', 62, '#cmp-maj .lit');
+    assert.equal(body.querySelectorAll('#cmp-min .lit').length, 0, '大三和弦不会点亮小三和弦列');
+    c.jumpToSection('s-groove');
+    await play('#groovePlay', null, '#grooveGrid .card-note-lit');
+    c.jumpToSection('s-form');
+    await play('#bluesHarm', null, '#bluesFig [data-lit="bar0"].card-note-lit');
+    c.jumpToSection('s-ensemble');
+    await play('#motifGenPlayBase', null, '#motifGenFig circle.card-note-lit');
+    c.jumpToSection('s-emotion');
+    assert.equal(body.querySelectorAll('.scene').length, 91);
+    await play('.scene');
+    c.switchCourse('instrument');
+    assert.equal(d.querySelectorAll('.playing,.flash,.lit,.card-note-lit').length, 0);
+    assert.equal(d.querySelector('#pianoDock').hidden, true);
+  });
+});
+
+test('A14 卡片课：封面、手势隔离、跨课程目录、全图和术语定位', async () => {
+  await withCardsPage((w, d) => {
+    const c = w.__CARDS__, body = d.querySelector('#cardBody');
+    assert.ok(body.querySelector('[data-cover]'));
+    drag(body, 3, -100); assert.equal(c.pageIndex, 1);
+    drag(body, -2, 102); assert.equal(c.pageIndex, 0);
+    drag(body.querySelector('button'), 0, -100); assert.equal(c.pageIndex, 0);
+    drag(d.querySelector('#piano .wk'), -80, -100); assert.equal(c.pageIndex, 0);
+    d.querySelector('#tocBtn').click();
+    d.querySelector('#tocCourses [data-course="instrument"]').click();
+    d.querySelector('#tocList [data-section="s-all"]').click();
+    assert.equal(c.courseId, 'instrument');
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-all');
+    assert.equal(d.querySelector('#courseTabs [aria-pressed="true"]').dataset.course, 'instrument');
+    const parts = [...body.querySelectorAll('.range-chart-page')];
+    assert.deepEqual(parts.map(el => +el.dataset.rows), [12, 12, 12, 10]);
+    const axes = parts.map(el => [...el.querySelectorAll('svg text')].filter(t => /^C\d$/.test(t.textContent)).map(t => t.getAttribute('x')));
+    assert.ok(axes[0].length >= 8);
+    axes.forEach(axis => assert.deepEqual(axis, axes[0]));
+    const page = c.pageIndex;
+    drag(body.querySelector('.rchart-wrap'), 100, -40); assert.equal(c.pageIndex, page);
+    c.jumpToSection('s-key');
+    const link = body.querySelector('.inst-terms a');
+    const hash = link.getAttribute('href');
+    link.click();
+    assert.ok(body.querySelector(hash).classList.contains('term-target'));
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-terms');
+    const terms = c.pageIndex;
+    const cell = body.querySelector(`${hash} td`);
+    assert.ok(cell.closest('.tscroll'));
+    drag(cell, 110, -25);
+    assert.equal(c.pageIndex, terms, '静态表格横滑不翻页');
+    drag(cell, 3, -110);
+    assert.equal(c.pageIndex, terms + 1, '从表格内容竖滑应能翻到下一页');
+    d.querySelector('#prevBtn').click();
+    assert.equal(c.pageIndex, terms);
+    c.switchCourse('theory');
+    assert.equal(c.pageIndex, 0);
+    c.jumpToSection('s-ensemble');
+    body.querySelector('a[href="#c=lyric&s=s-album"]').click();
+    assert.equal(c.courseId, 'lyric');
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-album');
+    body.querySelector('a[href="#c=theory&s=s-ensemble"]').click();
+    assert.equal(c.courseId, 'theory');
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-ensemble');
+    c.jumpToSection('s-emotion');
+    body.querySelector('a[href="#s-penta"]').click();
+    assert.equal(c.layout.pages[c.pageIndex].sectionId, 's-penta', '同一课程中的章节锚点仍能翻到对应章节');
+  });
+});
+
+test('A15 卡片课：体裁、古风与本地自检联动，翻页不丢输入', async () => {
+  await withCardsPage((w, d) => {
+    const c = w.__CARDS__, body = d.querySelector('#cardBody');
+    c.switchCourse('lyric');
+    for (const [id, name] of [['s-genre', 'genre'], ['s-guofeng', 'guofeng']]) {
+      c.jumpToSection(id);
+      const panel = body.querySelector(`#${name}Panel`), previous = panel.textContent;
+      body.querySelector(`#${name}Chips .chip:not(.on)`).click();
+      assert.notEqual(panel.textContent, previous);
+    }
+    c.jumpToSection('s-check');
+    const input = body.querySelector('#scanIn');
+    input.value = '<b>雨声</b>\n雨声';
+    input.dispatchEvent(new w.Event('input', { bubbles: true }));
+    const output = body.querySelector('#scanOut');
+    assert.equal(output.querySelectorAll('.scan-row').length, 9);
+    assert.equal(output.querySelectorAll('.scan-stat b').length, 0, '不能把用户输入当标签渲染');
+    assert.match(output.querySelector('.scan-row:not([hidden])').textContent, /2 句/);
+    output.querySelector('.scan-pager button:last-child').click();
+    assert.match(output.querySelector('.scan-row:not([hidden])').textContent, /最长一句/);
+    c.prevPage(); c.nextPage();
+    assert.equal(body.querySelector('#scanIn'), input);
+    assert.equal(input.value, '<b>雨声</b>\n雨声');
+    body.querySelector('#scanClear').click();
+    assert.equal(input.value, '');
   });
 });
 
 test('A8 文案里的数量必须和数据对得上：标题说几个，表里就得有几行', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     /* 取某个表所在卡片的小标题——数字就写在那里 */
     const cardH3 = sel => {
       const t = d.querySelector(sel);
@@ -986,7 +1179,7 @@ test('A8 文案里的数量必须和数据对得上：标题说几个，表里�
 });
 
 test('A9 织体总览表：15 行必须与 TEX 一一对应，数字全部现算不写死', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const { TEX, TEX_PICK, texSpan } = w.__MT__;
 
     /* ① 标题说 15 种，表里就得有 15 行——这张表就是为了补"另外 9 种没人讲"的缺口，
@@ -1116,7 +1309,6 @@ function measure(MT, cfg) {
    playback.js 跑起来。加载顺序与 index.html 里的 script 顺序一致（全局作用域共享） */
 function loadData() {
   const fs2 = require('node:fs');
-  const vm = require('node:vm');
   const ctx = vm.createContext({ Math, Array, Object, Map, Set, console, document: {} });
   ['js/data.js', 'js/utils.js', 'js/audio.js', 'js/playback.js'].forEach(f => {
     vm.runInContext(fs2.readFileSync(path.join(ROOT, f), 'utf8'), ctx);
@@ -1126,7 +1318,7 @@ function loadData() {
   vm.runInContext('var flashKey=function(){},clickVoice=function(){},' +
                   'kbAuto=false,kbUserPanned=false,kbHomeAll=function(){};', ctx);
   /* 顶层 const/let 不会自动挂到 vm context 上（跟浏览器 window 一样），
-     所以显式跑一条赋值语句把它们导出——这与 app.js 里 window.__MT__ 的做法同理 */
+     所以显式跑一条赋值语句把它们导出——这与 theory-hooks.js 里 window.__MT__ 的做法同理 */
   vm.runInContext('globalThis.__X__ = { SCENES, DIMS, TEX, TONES, NOISES, MODES, ALL_MODES, ' +
     'M_OF, triad, midiOct, f, noteName, sceneEvents, sceneRate, texSpan };', ctx);
   return ctx.__X__;
@@ -1716,15 +1908,8 @@ test('F13 长音卡片的调式必须听得出来：mg 旋律 + 和弦进行不�
 });
 
 test('E9 端到端：把所有可交互元素都点一遍，不得有任何脚本错误', async () => {
-  /* 之前所有测试都是"点一个、看一眼"，从没把整页点完过。
-     结果漏掉了 buildCanghai 在页面加载时就 play() 的问题——
-     它会经 stopAll → killBuses → ac() 把 AudioContext 在加载期就建出来，
-     违背 audio.js 里"第一次播放/点键时才建"的懒建设计，
-     而且页面一打开就试图发声（浏览器通常也会拦掉自动播放）。
-     这条测试把整页点完，任何一处抛错都会被抓到。 */
-  await withPage(async (w, d) => {
-    const sleep = ms => new Promise(r => setTimeout(r, ms));
-
+  // 逐个触发完整课程的控件，避免只测首张卡。全局键盘交互另走真实入口。
+  await withTheory(async (w, d) => {
     /* ⓿ 加载期不得建 AudioContext —— 懒建设计的守卫。
      *   必须在任何点击**之前**检查：一旦点了什么，ac() 就被触发，AC 不再是 null。
      *   如果某个 build* 函数在装配时调了 play()，这里就会失败。 */
@@ -1759,24 +1944,48 @@ test('E9 端到端：把所有可交互元素都点一遍，不得有任何脚�
         await sleep(2);
       }
     }
+  });
 
-    /* ⑤ 键盘快捷键 */
-    for (const key of [' ', '1', '2', '3', '4', '5', 'Escape', 'ArrowUp', 'ArrowDown']) {
-      d.dispatchEvent(new w.KeyboardEvent('keydown', { key, bubbles: true }));
-      await sleep(2);
-    }
+  // 快捷键事件要从元素冒泡，不能直接发给 document。
+  await withCardsPage(async (w, d) => {
+    const c = w.__CARDS__;
+    const press = (key, target = d.body) => target.dispatchEvent(new w.KeyboardEvent('keydown', {
+      key, code: key === ' ' ? 'Space' : key, bubbles: true, cancelable: true,
+    }));
+    press('ArrowDown');
+    assert.equal(c.pageIndex, 1);
+    press('ArrowDown', d.querySelector('#cardBody #rootSel'));
+    assert.equal(c.pageIndex, 1, '编辑控件内的方向键不能翻页');
+    d.querySelector('#tocBtn').click();
+    press('ArrowRight');
+    assert.equal(c.pageIndex, 1, '打开目录时不能翻动正文');
+    press('Escape');
+    assert.ok(d.querySelector('#tocOverlay').hidden, 'Escape 应关闭目录');
+    press('ArrowUp');
+    assert.equal(c.pageIndex, 0);
+    press('ArrowRight');
+    assert.equal(c.pageIndex, 1);
+    press('ArrowLeft');
+    assert.equal(c.pageIndex, 0);
+    c.jumpToSection('s-start');
+    const first = nextCardNote(w, '电脑键盘快捷键');
+    press('a');
+    assert.equal(await first, 60);
+    press(' ');
 
-    /* ⑥ 音乐键盘上的琴键 */
-    const keys = [...d.querySelectorAll('.kb [data-m]')];
-    assert.ok(keys.length > 30, `琴键应超过 30 个，实际 ${keys.length}`);
-    for (const k of keys.slice(0, 40)) k.click();
-    await sleep(30);
-
+    // 琴键以 pointerup 演奏；随后的浏览器兼容 click 不得再次触发。
+    const keys = [...d.querySelectorAll('#cardBody #kb [data-m], #piano [data-m]')];
+    assert.equal(keys.length, 24 + 51, '两架钢琴均应可点');
+    const notes = [];
+    w.addEventListener('cards:note', e => notes.push(e.detail.midi));
+    for (const key of keys) { drag(key, 0, 0); key.click(); }
+    await sleep(60);
+    assert.deepEqual(notes, keys.map(key => +key.dataset.m), '每个琴键应恰好触发一次对应的音符事件');
   });
 });
 
 test('E10 第 10 节：四个可听模块与两张表全部可用', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     /* ① 换例句 → 图与说明跟换，圆点数随字数变化 */
     const lc = [...d.querySelectorAll('#lyricChips .chip')];
     assert.equal(lc.length, 3, '三个倒字例句');
@@ -1819,7 +2028,7 @@ test('E10 第 10 节：四个可听模块与两张表全部可用', async () => 
  * -------------------------------------------------------------------------- */
 
 test('G1 布鲁斯十二格：前八格不许出现 V7，A 行必须字字重复', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const B = w.__MT__.BLUES_FORM;
     assert.equal(B.chords.length, 12, '十二格');
     assert.equal(B.bars, 12);
@@ -1842,7 +2051,7 @@ test('G1 布鲁斯十二格：前八格不许出现 V7，A 行必须字字重复
 });
 
 test('G2 布鲁斯排程：21 个词的音 + 每格一个负责点亮的低音', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const M = w.__MT__, B = M.BLUES_FORM;
     const withW = M.bluesEvents(true), only = M.bluesEvents(false);
     const nWords = B.lines.reduce((a, l) => a + l.w.length, 0);
@@ -1857,7 +2066,7 @@ test('G2 布鲁斯排程：21 个词的音 + 每格一个负责点亮的低音',
 });
 
 test('G3 语言计时法：三条都是 8 拍，英文两行的重音位置必须完全一致', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const L = w.__MT__.LANG_TIMING, [zh, enS, enL] = L.rows;
     L.rows.forEach(r => r.syl.forEach(s => {
       assert.ok(s.b >= 0 && s.b + s.d <= L.beats + 1e-9, `${r.id} 越界：${s.t}`);
@@ -1876,7 +2085,7 @@ test('G3 语言计时法：三条都是 8 拍，英文两行的重音位置必�
 });
 
 test('G4 粤语：九声里恰好三个入声，且入声一律不可拖长', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const C = w.__MT__.CANTON;
     assert.equal(C.tones.length, 9, '九声');
     const ru = C.tones.filter(t => t.n.slice(-1) === '入');
@@ -1889,7 +2098,7 @@ test('G4 粤语：九声里恰好三个入声，且入声一律不可拖长', as
 });
 
 test('G5 律动：五种织体都真实存在，密度单调，表格里的数字不是手写的', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { GROOVE, GROOVE_PICK, TEX, grooveRate, texSpan } = w.__MT__;
     assert.equal(GROOVE.rows.length, 5, '五种打法');
 
@@ -1941,7 +2150,7 @@ test('G5 律动：五种织体都真实存在，密度单调，表格里的数�
 });
 
 test('G5b 律动选型表：周期与密度必须现算，文案里的拍数不能和数据脱节', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const { GROOVE_PICK, TEX, texSpan } = w.__MT__;
 
     /* ① 表格第三列写着"几个音头 / 几拍"，两个数都必须现算。
@@ -1967,7 +2176,7 @@ test('G5b 律动选型表：周期与密度必须现算，文案里的拍数不�
 });
 
 test('G6 配器：每版有且只有一位主乐，主乐在最上面，专辑重排必须减少同调相邻', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { ENSEMBLE, ALBUM_CURVE, ensembleEvents, TONES } = w.__MT__;
     assert.equal(ENSEMBLE.rows.length, 3, '三种编制');
     assert.equal(ENSEMBLE.melody.length, 10, '旋律共 10 个音');
@@ -2006,7 +2215,7 @@ test('G6 配器：每版有且只有一位主乐，主乐在最上面，专辑�
 
 
 test('G6b 调式 id 与进行：k 必须是合法调式，演示的进行必须与注释所说的罗马数字一致', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { ALL_MODES, MODES, GROOVE, ENSEMBLE, MOTIF, SHUFFLE, M_OF, triad, midiOct } = w.__MT__;
 
     /* ① M_OF 查不到 id 时**静默回落大调**（防御性写法）——这会让「小调演示」
@@ -2073,7 +2282,7 @@ test('G6b 调式 id 与进行：k 必须是合法调式，演示的进行必须�
 
 
 test('G7 跨曲动机：两版轮廓一个音都不能改，只准改时值与层数', async () => {
-  await withPage((w) => {
+  await withTheory((w) => {
     const { MOTIF, MOTIF_HANDLES, motifEvents, TONES } = w.__MT__;
     const [a, b] = MOTIF.versions;
     assert.equal(MOTIF.versions.length, 2, '只有"原形"与"回来"两版');
@@ -2110,7 +2319,7 @@ test('G7 跨曲动机：两版轮廓一个音都不能改，只准改时值与�
 
 
 test('G8 shuffle：音高一个不改，只有第二下落哪儿与音长不同', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const { SHUFFLE, shuffleEvents, TONES } = w.__MT__;
     const [st, sh] = SHUFFLE.kinds;
     const spb = 60 / SHUFFLE.bpm;
@@ -2159,7 +2368,7 @@ test('G8 shuffle：音高一个不改，只有第二下落哪儿与音长不同'
 
 
 test('G9 动机生成：五种手法各自与母动机的关系必须逐条成立', async () => {
-  await withPage((w, d) => {
+  await withTheory((w, d) => {
     const { MOTIF_GEN, motifGenEvents, MOTIF, M_OF } = w.__MT__;
     const G = MOTIF_GEN;
     const base = G.base.notes;
@@ -2268,7 +2477,7 @@ test('G9 动机生成：五种手法各自与母动机的关系必须逐条成�
 
 
 test('E11 第 11 节 ⑦⑧ 与第 10 节：三档计时、两版粤语、布鲁斯都真的出声', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     /* 音符之间有缝（不是每个时刻都"正在响"），所以不能固定睡一段时间再断言，
        要轮询到第一次出声为止 */
     const waitSound = async (ms) => {
@@ -2306,7 +2515,7 @@ test('E11 第 11 节 ⑦⑧ 与第 10 节：三档计时、两版粤语、布鲁
 });
 
 test('E12 第 09 节律动与第 14 节配器：五张织体、三种编制都真的出声', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     const waitSound = async (ms) => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms) {
@@ -2356,7 +2565,7 @@ test('E12 第 09 节律动与第 14 节配器：五张织体、三种编制都�
 });
 
 test('E13 第 10 节 ② shuffle：两版都出声，且换 chip 会换说明与音长读数', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     const waitSound = async (ms) => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms){
@@ -2383,7 +2592,7 @@ test('E13 第 10 节 ② shuffle：两版都出声，且换 chip 会换说明与
 });
 
 test('E14 第 11 节 ⑨ 人声舒适音区：分区连续无缝，换声点落在中音区，三档都能出声', async () => {
-  await withPage(async (w, d) => {
+  await withTheory(async (w, d) => {
     const waitSound = async (ms) => {
       const t0 = Date.now();
       while (Date.now() - t0 < ms){
@@ -2487,32 +2696,18 @@ test('E14 第 11 节 ⑨ 人声舒适音区：分区连续无缝，换声点落�
 });
 
 /* -------------------------------------------------------------------------- *
- * L. 作词课（lyric.html）
+ * L. 作词课（课程片段与数据装配）
  * --------------------------------------------------------------------------
  * 这一页没有音频，所以测的不是"听得出差别"，而是：
- *   ① 页面真的装配起来了（13 节、每张表都有行）
+ *   ① 课程真的装配起来了（16 节、每张表都有行）
  *   ② 体裁联动是不是真的把方案换成那一档
  *   ③ 自检器的判定方向对不对（有禁用词必须报，干净的必须放过）
  * 第三条最容易写成"跑通就行"，所以两个方向都要测。
  * -------------------------------------------------------------------------- */
 
-test('L1 作词课装配：16 节导航 + 每张表都有行', async () => {
-  await withLyricPage((w, d) => {
-    /* 同 B1：排除 .navswitch 那条外链，只数章节锚点 */
-    const links = [...d.querySelectorAll('#nav a[href^="#"]')];
-    const sections = [...d.querySelectorAll('section')];
-    assert.equal(links.length, 16, '16 个导航链接');
-    assert.equal(sections.length, 16, '16 个 section');
-    for (const l of links) {
-      const id = l.getAttribute('href').slice(1);
-      assert.ok(d.getElementById(id), `导航目标 #${id} 应存在`);
-    }
-    /* 与乐理课 B1 同一条守卫：节号必须 00–15 连续。
-       插一节忘了顺延后面，只靠数 section 是查不出来的。 */
-    assert.deepEqual(sections.map(s => s.querySelector('.sec-num').textContent),
-      ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15'],
-      '节号必须从 00 到 15 连续');
-
+test('L1 作词课装配：16 节与卡片对应，每张表都有行', async () => {
+  await withLyric((w, d) => {
+    assertSections(d, 'lyric', 16);
     const rows = sel => d.querySelectorAll(sel).length;
     assert.equal(rows('#genreChips .chip'), 13, '13 个体裁');
     assert.equal(rows('#rhymeTypeTable tr'), 5, '韵脚五型');
@@ -2555,20 +2750,12 @@ test('L1 作词课装配：16 节导航 + 每张表都有行', async () => {
     assert.equal(rows('#selfCheck li'), 11, '人读清单 11 条');
     assert.ok(d.querySelector('#genrePanel .schg'), '体裁面板默认就要有方案网格');
 
-    /* 同 B3：窄屏表格横滑的守卫（见 B3 的说明） */
-    const tbls = [...d.querySelectorAll('table')];
-    assert.ok(tbls.length > 0, '页面里得有表');
-    tbls.forEach(t => {
-      assert.ok(t.parentNode.classList.contains('tscroll'), '每张表都要套 .tscroll');
-      const cols = t.querySelectorAll('thead th').length;
-      assert.equal(t.parentNode.classList.contains('wide'), cols >= 4,
-        `列数 ${cols} 的表，wide 标记必须与"≥4 列"一致`);
-    });
+    assertTables(d);
   });
 });
 
 test('L2 体裁联动：换体裁必须换掉方案、严格度与纪律', async () => {
-  await withLyricPage(async (w, d) => {
+  await withLyric(async (w, d) => {
     const chips = [...d.querySelectorAll('#genreChips .chip')];
     const first = d.querySelector('#genrePanel').textContent;
 
@@ -2581,7 +2768,7 @@ test('L2 体裁联动：换体裁必须换掉方案、严格度与纪律', async
     assert.match(d.querySelector('#genrePanel').textContent, /古风/);
     assert.notEqual(d.querySelector('#genrePanel').textContent, first, '面板内容必须真的换了');
 
-    /* 布鲁斯必须是 AAB —— 乐理课第 09 节讲的就是这个结构，两页口径要一致 */
+    /* 布鲁斯必须是 AAB —— 乐理课第 10 节讲的就是这个结构，两课口径要一致 */
     const bi = chips.findIndex(c => c.textContent === '布鲁斯');
     assert.ok(bi >= 0, '体裁表里要有布鲁斯');
     chips[bi].click();
@@ -2591,7 +2778,7 @@ test('L2 体裁联动：换体裁必须换掉方案、严格度与纪律', async
 });
 
 test('L3 自检器：有问题的词必须报，干净的词必须放过', async () => {
-  await withLyricPage(async (w, d) => {
+  await withLyric(async (w, d) => {
     const inp = d.querySelector('#scanIn');
     const fire = v => { inp.value = v; inp.dispatchEvent(new w.Event('input')); };
     const txt = () => d.querySelector('#scanOut').textContent;
@@ -2619,7 +2806,7 @@ test('L3 自检器：有问题的词必须报，干净的词必须放过', async
 });
 
 test('L4 作词课数据：八派只有三种力，每派三条动作，钩子七型各带踩雷点', async () => {
-  await withLyricPage((w) => {
+  await withLyric((w) => {
     const L = w.__LC__;
     assert.equal(L.SCHOOLS.length, 8);
     const forces = [...new Set(L.SCHOOLS.map(s => s.force))].sort();
@@ -2650,7 +2837,7 @@ test('L4 作词课数据：八派只有三种力，每派三条动作，钩子�
 
 
 test('L5 叙事专辑：八个阶段串行、功能只有四种、每个意象都必须翻面', async () => {
-  await withLyricPage((w) => {
+  await withLyric((w) => {
     const L = w.__LC__;
 
     /* ① 阶段：八首一首不落，且功能只有起/承/转/合四种，每种恰好两次。
@@ -2681,7 +2868,7 @@ test('L5 叙事专辑：八个阶段串行、功能只有四种、每个意象�
 });
 
 test('L6 术语与扩充表：英文名必须带释义、六组国风各八个词、段落与人称都要落到数据里', async () => {
-  await withLyricPage((w, d) => {
+  await withLyric((w, d) => {
     const L = w.__LC__;
 
     /* ① 韵脚五型的英文词是**读者一律不认识**的那一类，所以每个都必须带一句
@@ -2751,7 +2938,7 @@ test('L6 术语与扩充表：英文名必须带释义、六组国风各八个�
 });
 
 test('L7 古风两节：三型三纪律八类意象、句法骨架、禁用清单、四诊，都要落到数据与页面上', async () => {
-  await withLyricPage((w, d) => {
+  await withLyric((w, d) => {
     const L = w.__LC__;
 
     /* ① 三型：甲乙丙都要有语体、特征、适合谁、怎么认出这一型；
@@ -2870,7 +3057,7 @@ test('L7 古风两节：三型三纪律八类意象、句法骨架、禁用清�
 });
 
 test('L8 古风自检器：万能词、公式句、物候错配、韵脚被埋——只报嫌疑不判对错', async () => {
-  await withLyricPage((w, d) => {
+  await withLyric((w, d) => {
     const L = w.__LC__, scan = L.scanText;
 
     /* ① 万能词：整首最多 3 个，且每个只能用一次。
@@ -2951,24 +3138,12 @@ test('L8 古风自检器：万能词、公式句、物候错配、韵脚被埋�
 });
 
 /* -------------------------------------------------------------------------- *
- * I. 乐器课（instrument.html）
+ * I. 乐器课（课程片段与数据装配）
  * -------------------------------------------------------------------------- */
 
 test('I1 乐器课装配：16 节、每族一张图、每件乐器一张卡', async () => {
-  await withInstrumentPage((w, d) => {
-    const links = [...d.querySelectorAll('#nav a[href^="#"]')];
-    const sections = [...d.querySelectorAll('section')];
-    assert.equal(links.length, 16, '16 个导航链接');
-    assert.equal(sections.length, 16, '16 个 section');
-    for (const l of links) {
-      const id = l.getAttribute('href').slice(1);
-      assert.ok(d.getElementById(id), `导航目标 #${id} 应存在`);
-    }
-    /* 与另两页同一条守卫：节号连续，插一节忘了顺延立刻报 */
-    assert.deepEqual(sections.map(s => s.querySelector('.sec-num').textContent),
-      ['00','01','02','03','04','05','06','07','08','09','10','11','12','13','14','15'],
-      '节号必须从 00 到 15 连续');
-
+  await withInstrument((w, d) => {
+    assertSections(d, 'instrument', 16);
     const fams = w.__IC__.INST_DATA.families;
     const total = fams.reduce((n, f) => n + f.items.length, 0);
     assert.equal(total, w.__IC__.all().length, '族内乐器总数应与 all() 一致');
@@ -2998,18 +3173,12 @@ test('I1 乐器课装配：16 节、每族一张图、每件乐器一张卡', as
     assert.equal(d.querySelectorAll('#noiseTable tbody tr').length, w.__IC__.INST_NOISE.length,
       '无音高乐器单独成表');
 
-    /* 手写的表格也要套 .tscroll（窄屏横滑），与另两页同一条规矩 */
-    [...d.querySelectorAll('table')].forEach(t => {
-      assert.ok(t.parentNode.classList.contains('tscroll'), '每张表都要套 .tscroll');
-      const cols = t.querySelectorAll('thead th').length;
-      assert.equal(t.parentNode.classList.contains('wide'), cols >= 4,
-        `列数 ${cols} 的表，wide 标记必须与"≥4 列"一致`);
-    });
+    assertTables(d);
   });
 });
 
 test('I2 音高换算：C4=60、A4=440Hz、谱号两端不能差一个八度', async () => {
-  await withInstrumentPage((w) => {
+  await withInstrument((w) => {
     const { midiOf, hzOf } = w.__IC__;
     assert.equal(midiOf('C4'), 60, '中央 C 的 MIDI 号必须是 60');
     assert.equal(midiOf('A4'), 69);
@@ -3030,7 +3199,7 @@ test('I2 音高换算：C4=60、A4=440Hz、谱号两端不能差一个八度', a
 });
 
 test('I3 乐器数据体检：常用区必须落在音域内，织密不得超过全站量程', async () => {
-  await withInstrumentPage((w) => {
+  await withInstrument((w) => {
     const { all, INST_NOISE } = w.__IC__;
     const list = all();
     const ids = new Set();
@@ -3066,7 +3235,7 @@ test('I3 乐器数据体检：常用区必须落在音域内，织密不得超�
 });
 
 test('I4 音域图：每件乐器两条 rect，刻度落在 C 上', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const fams = w.__IC__.INST_DATA.families;
     for (const f of fams) {
       const svg = d.querySelector(`[data-fam-chart="${f.id}"] svg`);
@@ -3090,7 +3259,7 @@ test('I4 音域图：每件乐器两条 rect，刻度落在 C 上', async () => 
 });
 
 test('I5 图由数据驱动：改一个音名，图必须跟着变（防手写死）', async () => {
-  await withInstrumentPage((w) => {
+  await withInstrument((w) => {
     const { rangeChart, all } = w.__IC__;
     const it = all().find(x => x.id === 'piano');
     const a = rangeChart([it], {});
@@ -3102,36 +3271,34 @@ test('I5 图由数据驱动：改一个音名，图必须跟着变（防手写�
   });
 });
 
-test('I6 乐器课资源：专属样式与脚本都在，互链指向另两页', async () => {
-  const html = fs.readFileSync(path.join(ROOT, 'instrument.html'), 'utf8');
-  assert.match(html, /<link rel="stylesheet" href="css\/main\.css">/);
-  assert.match(html, /<link rel="stylesheet" href="css\/instrument\.css">/);
-  const scripts = [...html.matchAll(/<script src="(js\/[^"]+)"><\/script>/g)].map(m => m[1]);
-  assert.deepEqual(scripts,
-    ['js/instrument-data.js', 'js/instrument-render.js', 'js/term-data.js', 'js/term-render.js'],
-    '乐器课只加载数据与渲染两层（乐器 + 术语），不拖入音频与键盘；术语层必须排在乐器层之后');
-  for (const f of ['css/instrument.css', 'js/instrument-data.js', 'js/instrument-render.js',
-    'js/term-data.js', 'js/term-render.js']) {
-    assert.ok(fs.existsSync(path.join(ROOT, f)), `${f} 应存在`);
+test('I6 乐器课资源：入口直接使用预装配的乐器卡、术语和速查表，不重复加载生成脚本', async () => {
+  for (const file of ['css/instrument.css', 'js/instrument-data.js', 'js/instrument-render.js', 'js/term-data.js', 'js/term-render.js']) {
+    assert.ok(fs.existsSync(path.join(ROOT, file)), `${file} 应存在`);
   }
-  /* 三页互链：本页必须能回到另两页，另两页也必须指过来 */
-  assert.match(html, /href="index\.html"/, '应能回乐理课');
-  assert.match(html, /href="lyric\.html"/, '应能去作词课');
-  for (const p of ['index.html', 'lyric.html']) {
-    assert.match(fs.readFileSync(path.join(ROOT, p), 'utf8'), /href="instrument\.html"/,
-      `${p} 应链到乐器课`);
-  }
-  /* Hero 插画还没进仓库时不断言存在；一旦放进来就必须是合法 PNG */
-  const hero = path.join(ROOT, 'assets/images/hero-instrument.png');
-  if (fs.existsSync(hero)) {
-    const png = fs.readFileSync(hero);
-    assert.deepEqual([...png.subarray(0, 4)], [0x89, 0x50, 0x4e, 0x47],
-      'hero-instrument.png 应是合法 PNG');
-  }
+  const snapshot = d => ({
+    instruments: [...d.querySelectorAll('.inst[data-inst]')].map(el => el.dataset.inst).sort(),
+    terms: [...d.querySelectorAll('tr[id^="t-"]')].map(el => el.id).sort(),
+    links: [...d.querySelectorAll('.inst-terms a')].map(a => a.getAttribute('href')).sort(),
+    rows: [...d.querySelectorAll('#speedTable tbody tr')].map(row =>
+      [...row.cells].map(cell => (cell.querySelector('.field-value') || cell).textContent.trim())),
+  });
+  let source;
+  await withInstrument((w, d) => {
+    source = snapshot(d);
+    assert.equal(source.instruments.length, w.__IC__.all().length);
+    assert.equal(source.terms.length, w.__TC__.idx.size);
+  });
+  await withCardsPage((w, d) => {
+    w.__CARDS__.jumpToSection('s-speed', 'instrument');
+    assert.ok(d.querySelector('#cardBody #speedTable .tscroll table'));
+    assert.equal(w.__IC__, undefined);
+    assert.equal(w.__TC__, undefined);
+    assert.deepEqual(snapshot(d), source, '预装配与运行时分页不能丢失乐器、术语、链接和速查表字段');
+  });
 });
 
 test('I7 总览结论里的数字必须与数据现算一致（加一件乐器就要改文案）', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const { all, midiOf } = w.__IC__;
     const list = all();
     /* 四个统计口径，与页面 s-all 里那三句话一一对应。
@@ -3161,7 +3328,7 @@ test('I7 总览结论里的数字必须与数据现算一致（加一件乐器�
 });
 
 test('I8 每件乐器的移调说明必须与音域自洽（记谱方向不能写反）', async () => {
-  await withInstrumentPage((w) => {
+  await withInstrument((w) => {
     const { all } = w.__IC__;
     /* 移调乐器最容易写反的一句话是"记谱比实际高/低几度"。
        这里只查有明确写法的几件：正负号必须和"它实际比记谱高还是低"对上。
@@ -3197,7 +3364,7 @@ test('I8 每件乐器的移调说明必须与音域自洽（记谱方向不能�
  * -------------------------------------------------------------------------- */
 
 test('T1 术语表装配：通用表 + 每族一张表，行数与数据一致', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const D = w.__TC__.TERM_DATA;
 
     assert.equal(d.querySelectorAll('#termGeneral tbody tr').length, D.general.length,
@@ -3230,7 +3397,7 @@ test('T1 术语表装配：通用表 + 每族一张表，行数与数据一致',
 });
 
 test('T2 同一种动作只定义一次：id 唯一、卡片引用两向有效', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const D = w.__TC__.TERM_DATA;
     const all = [...D.general, ...D.families.flatMap(f => f.terms)];
 
@@ -3281,7 +3448,7 @@ test('T2 同一种动作只定义一次：id 唯一、卡片引用两向有效',
 });
 
 test('T3 英文提示词列要能直接粘进提示词框（小写 ASCII、带乐器前缀）', async () => {
-  await withInstrumentPage((w) => {
+  await withInstrument((w) => {
     const D = w.__TC__.TERM_DATA;
     const all = [...D.general, ...D.families.flatMap(f => f.terms)];
 
@@ -3304,7 +3471,7 @@ test('T3 英文提示词列要能直接粘进提示词框（小写 ASCII、带�
 });
 
 test('T4 术语节排在配器之前，节号与导航同步', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const secs = [...d.querySelectorAll('section')];
     const iTerm = secs.findIndex(s => s.id === 's-terms');
     const iArrange = secs.findIndex(s => s.id === 's-arrange');
@@ -3315,16 +3482,21 @@ test('T4 术语节排在配器之前，节号与导航同步', async () => {
       '术语节应为 13，后面两节顺延');
     assert.equal(secs[iTerm + 1].querySelector('.sec-num').textContent, '14', '配器节应顺延为 14');
     assert.equal(secs[iTerm + 2].querySelector('.sec-num').textContent, '15', '速查表应顺延为 15');
-    /* 导航文字里的编号也要跟着改，不能只改 body */
-    const nav = [...d.querySelectorAll('#nav a[href^="#"]')].map(a => a.textContent.trim());
-    assert.ok(nav.some(t => t.startsWith('13') && t.includes('术语')), '导航 13 应是术语');
-    assert.ok(nav.some(t => t.startsWith('14') && t.includes('配器')), '导航 14 应是配器');
-    assert.ok(nav.some(t => t.startsWith('15') && t.includes('速查表')), '导航 15 应是速查表');
+  });
+  await withCardsPage((w, d) => {
+    d.querySelector('#tocBtn').click();
+    d.querySelector('#tocCourses [data-course="instrument"]').click();
+    const last = [...d.querySelectorAll('#tocList button')].slice(-3);
+    assert.deepEqual(last.map(el => el.dataset.section), ['s-terms', 's-arrange', 's-speed']);
+    for (const [i, label] of ['术语', '配器', '速查表'].entries()) {
+      assert.equal(last[i].querySelector('.n').textContent, String(13 + i));
+      assert.ok(last[i].querySelector('.t').textContent.includes(label), `目录 ${13 + i} 应是${label}`);
+    }
   });
 });
 
 test('T5 卡片上的术语只能来自本族或通用表，且链接文本与目标同名', async () => {
-  await withInstrumentPage((w, d) => {
+  await withInstrument((w, d) => {
     const famOf = {};
     w.__IC__.INST_DATA.families.forEach(f => f.items.forEach(it => { famOf[it.id] = f.id; }));
 

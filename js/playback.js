@@ -42,12 +42,13 @@ function dockRender(){
  *         不传则退化为按音高全亮（rect[data-note=midi]）
  * tok：  注册时的播放代号。预排程的音如果中途被"停止"（TOKEN 递增），闪光必须
  *       一并取消，否则会出现"已经没声音了，琴键还在闪"的僵尸效果 */
-function flashKey(midi, at, ms, litKey){
+function flashKey(midi, at, ms, litKey, manual){
   if (midi == null) return;
   const tok = TOKEN;
   const A = ac();
   const delay = Math.max(0, (at - A.currentTime) * 1000);
   const t = ms || 220;
+  const scope = manual ? null : LIT_SEL;
   const on = () => {
     if (tok !== TOKEN) return;   /* 已被停止：不亮 */
     document.querySelectorAll('.kb [data-m="' + midi + '"]').forEach(el => {
@@ -56,10 +57,10 @@ function flashKey(midi, at, ms, litKey){
       el._ft = setTimeout(() => el.classList.remove('flash'), t);
       /* 教程播放中：发声键若落在可视区外，瞬间把键盘移过去（用户手动拖过则让位）；
          自己点键弹奏时不跟随——用户在主动探索，不抢他的方向 */
-      if (kbAuto && !kbUserPanned) kbFollow(el.closest('.kb'), el);
+      if (!manual && kbAuto && !kbUserPanned) kbFollow(el.closest('.kb'), el);
     });
-    if (LIT_SEL !== ''){
-      const root = LIT_SEL ? document.getElementById(LIT_SEL) : document;
+    if (scope !== ''){
+      const root = scope ? document.getElementById(scope) : document;
       const sel = litKey ? ('rect[data-lit="' + litKey + '"]') : ('rect[data-note="' + midi + '"]');
       if (root) root.querySelectorAll(sel).forEach(r => {
         r.classList.add('lit');
@@ -68,6 +69,7 @@ function flashKey(midi, at, ms, litKey){
       });
     }
     LIVE.set(midi, (LIVE.get(midi) || 0) + 1); dockRender();
+    window.dispatchEvent(new CustomEvent('mt:note', { detail: { midi, at, ms: t, litKey, scope, manual } }));
   };
   const off = () => { if (tok !== TOKEN) return; const n = (LIVE.get(midi) || 1) - 1; if (n <= 0) LIVE.delete(midi); else LIVE.set(midi, n); dockRender(); };
   setTimeout(on, delay);
@@ -78,11 +80,25 @@ function flashKey(midi, at, ms, litKey){
    淡出并断开所有总线，清空"正在响"，停节拍器，复位进行/场景高亮和键盘视口 */
 function stopAll(){
   TOKEN++; killBuses(); LIT_SEL = null; if (MET.timer) MET.stop();
+  $$('.kb .flash,.kb .press,.ladder .lit,#progStrip .hit,#cadStrip .hit').forEach(el => {
+    clearTimeout(el._ft);
+    el.classList.remove('flash', 'press', 'lit', 'hit');
+  });
+  window.dispatchEvent(new Event('mt:stop'));
   LIVE.clear(); dockRender();   /* 停止后"正在响"必须归零，否则残留幽灵条目 */
   $$('.scene.playing').forEach(e => e.classList.remove('playing'));
   ['#rhythmDots','#tempoBeats','#metBeatsDots','#meterBeats'].forEach(s => $$(s + ' .beat').forEach(d => d.classList.remove('hit')));
-  if (progTimer){ clearInterval(progTimer); progTimer = null; $('#progPlay').innerHTML = '<span class="tri">▶</span> 播放这个进行'; }
-  kbUserPanned = false; kbAuto = false; kbHomeAll(500);   /* 停止 = 播放结束：键盘回 C4–B5 视口 */
+  if (progTimer){ clearInterval(progTimer); progTimer = null; }
+  const play = $('#progPlay');
+  if (play && play.textContent.includes('播放中')) play.innerHTML = '<span class="tri">▶</span> 播放这个进行';
+  kbUserPanned = false; kbAuto = false; kbHomeAll(500);
+}
+
+/* 播放自然结束时，用户主动拖到的音区不被复位动画抢走。 */
+function finishPlayback(){
+  kbAuto = false;
+  if (!kbUserPanned) kbHomeAll(500);
+  window.dispatchEvent(new Event('mt:end'));
 }
 
 /* seq()：通用序列播放。steps = [{at, m(音), d(时长), g(音量), kind, lit, c(拍点), strong, dot}]
@@ -102,7 +118,7 @@ function seq(steps, litSel){
      旧定时器会把新播放的 LIT_SEL 清成 null，之后的方块就在整幅图上乱亮 */
   setTimeout(() => { if (tok !== TOKEN) return;
     if (LIT_SEL === (litSel === undefined ? null : litSel)) LIT_SEL = null;
-    kbAuto = false; kbHomeAll(500);   /* 播完回到 C4–B5 视口，0.5s 动画 */
+    finishPlayback();
   }, (maxEnd + 0.5) * 1000);
   steps.forEach(s => {
     setTimeout(() => { if (tok !== TOKEN) return;
@@ -113,14 +129,8 @@ function seq(steps, litSel){
 
 /* ============ 和弦进行（第 05 节） ============ */
 
-/* stopProg()：停止进行/终止式播放（与 stopAll 的区别：不动场景卡片高亮） */
-function stopProg(){
-  TOKEN++; killBuses(); LIVE.clear(); dockRender();
-  if (progTimer){ clearInterval(progTimer); progTimer = null; }
-  $('#progPlay').innerHTML = '<span class="tri">▶</span> 播放这个进行';
-  $$('#progStrip > div,#cadStrip > div').forEach(b => b.classList.remove('hit'));
-  kbUserPanned = false; kbAuto = false; kbHomeAll(500);   /* 同 stopAll：键盘回 C4–B5 视口 */
-}
+/* 和弦进行和终止式共用总停止，清掉循环和预排程亮键。 */
+function stopProg(){ stopAll(); }
 
 /* playProg(p)：播放一条和弦进行。每个和弦占 2 拍（spb*2），
  * 块状三音齐响 + 五音上方补一个 pluck 泛音；循环开关由 progLoop 控制 */
@@ -148,7 +158,7 @@ function playProg(p){
   one();
   if (progLoop){ progTimer = setInterval(one, spb * chords.length * 2 * 1000); }
   else { setTimeout(() => { if (tok === TOKEN){ $('#progPlay').innerHTML = '<span class="tri">▶</span> 播放这个进行';
-    kbAuto = false; kbHomeAll(500); } }, spb * chords.length * 2 * 1000 + 200); }
+    finishPlayback(); } }, spb * chords.length * 2 * 1000 + 200); }
 }
 
 /* ============ 终止式（第 06 节） ============ */
@@ -176,7 +186,7 @@ function playCadence(c){
     setTimeout(() => { if (tok === TOKEN) blocks.forEach(b => b.classList.remove('hit')); }, chords.length * spb * 2 * 1000 + 300);
   };
   one();
-  setTimeout(() => { if (tok === TOKEN){ kbAuto = false; kbHomeAll(500); } }, spb * chords.length * 2 * 1000 + 300);
+  setTimeout(() => { if (tok === TOKEN){ finishPlayback(); } }, spb * chords.length * 2 * 1000 + 300);
 }
 
 /* ============ 场景配方（第 13 节） ============ */
@@ -333,7 +343,7 @@ function scenePlay(cfg){
   const ev = sceneEvents(cfg);
   const bus = newBus((ev.dur + 3) * 1000);
   const tok = TOKEN;
-  setTimeout(() => { if (tok === TOKEN){ kbAuto = false; kbHomeAll(500); } }, (ev.dur + 0.6) * 1000);
+  setTimeout(() => { if (tok === TOKEN){ finishPlayback(); } }, (ev.dur + 0.6) * 1000);
   ev.steps.forEach(s => voice(s.m, t0 + s.at, s.d, s.g, s.kind, bus, null, s.bend));
   sceneNoise(cfg.noise, t0, ev.dur, bus);
 }
@@ -369,6 +379,7 @@ function toneEvents(words, flip, spb){
  * 真正会亮的是底部钢琴的键（音高走得对不对，看键盘比看图更直接）。 */
 function lyricTone(words, flip){
   const ev = toneEvents(words, flip);
+  ev.steps.forEach((step, i) => { step.lit = (flip ? 'flip' : 'fit') + i; });
   seq(ev.steps, 'lyricFig');
 }
 
@@ -546,8 +557,8 @@ function ensembleEvents(row){
     /* 主乐 */
     if (L.mel){
       const base = midiOct(0, L.oct);
-      E.melody.forEach(n => steps.push({
-        at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96,
+      E.melody.forEach((n, i) => steps.push({
+        at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96, lit: 'ens' + i,
         g: L.dyn, kind: L.tone,
       }));
       return;
@@ -583,8 +594,8 @@ function playEnsemble(row){
 function motifEvents(ver){
   const M = MOTIF, spb = 60 / M.bpm, mode = M_OF(M.k), base = midiOct(0, M.oct);
   const steps = [];
-  ver.notes.forEach(n => steps.push({
-    at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96, g: .70, kind: 'piano',
+  ver.notes.forEach((n, i) => steps.push({
+    at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96, g: .70, kind: 'piano', lit: `motif${M.versions.indexOf(ver)}-${i}`,
   }));
   ['pad', 'harm', 'bell'].forEach(key => {
     const L = ver[key];
@@ -631,8 +642,8 @@ function playVoiceRange(row){
  * 这里只排旋律层：这一节的论点全在音高与节奏上，垫音反而会挡住差别。 */
 function motifGenEvents(m){
   const GEN = MOTIF_GEN, spb = 60 / GEN.bpm, base = midiOct(0, GEN.oct);
-  const steps = (m.notes || GEN.base.notes).map(n => ({
-    at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96, g: .70, kind: 'piano',
+  const steps = (m.notes || GEN.base.notes).map((n, i) => ({
+    at: n.b * spb, m: base + n.s, d: n.d * spb * 0.96, g: .70, kind: 'piano', lit: (m === GEN.base ? 'base' : 'derived') + i,
   }));
   steps.sort((a, b) => a.at - b.at || a.m - b.m);
   return { steps, beats: 8, dur: 8 * spb };

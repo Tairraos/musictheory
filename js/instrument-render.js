@@ -15,17 +15,6 @@
 (function () {
   'use strict';
 
-  /* 版本号：与另两页共用同一个数（三页一次交付，标签页上显示不同版本
-     只会让人怀疑"我是不是没刷新"）。真源就在这里，另外三处是静态副本，
-     统一由 tests/bump-version.js 改；本文件负责把副本刷成同一个值。 */
-  const VERSION = { v: '1.42', date: '26.11.12' };
-
-  function applyVersion() {
-    document.querySelectorAll('[data-ver]').forEach(el => {
-      el.innerHTML = `<b>V${VERSION.v}</b> [${VERSION.date}]`;
-    });
-  }
-
   /* ---------------- 音高换算 ---------------- */
   const SEMI = { C: 0, D: 2, E: 4, F: 5, G: 7, A: 9, B: 11 };
 
@@ -96,7 +85,8 @@
     const showInBar = opt.showInBar !== false;
 
     let minM = Infinity, maxM = -Infinity;
-    items.forEach(it => {
+    const fullItems = opt.axisItems || items;
+    fullItems.forEach(it => {
       minM = Math.min(minM, midiOf(it.lo));
       maxM = Math.max(maxM, midiOf(it.hi));
     });
@@ -106,6 +96,7 @@
     const loM = Math.floor(minM / 12) * 12;
     let hiM = Math.ceil(maxM / 12) * 12;
     if (hiM - loM < 24) hiM = loM + 24;
+    /* 分页只绘制 items 当前页的行；opt.axisItems 用完整总表锁定各页横轴。 */
 
     const W = 760, padT = opt.highlight ? 34 : 14, padB = 28;
     const plotL = labelW + 6, plotR = W - 18;
@@ -240,7 +231,6 @@
   }
 
   function init() {
-    applyVersion();
     /* 先把族色挂到每件乐器上（all() 干这件事），再装配卡片——
        否则 instCard 读到的是 undefined，卡片的族色边、八度格、织密条会一起失效。 */
     all();
@@ -288,16 +278,6 @@
 
     const nz = document.getElementById('noiseTable');
     if (nz) nz.innerHTML = noiseTable(INST_NOISE);
-
-    /* Hero 图缺失时不留破图：加一个类，CSS 用纸色兜底。
-       注意要先查一次 complete —— 图在小文件/404 的情况下，脚本跑到这儿时
-       error 事件往往已经发过了，只绑监听器是接不到的（实测会留下破图标）。 */
-    const heroImg = document.querySelector('.hero-grid .art img');
-    if (heroImg) {
-      const mark = () => heroImg.closest('.art').classList.add('no-art');
-      if (heroImg.complete && heroImg.naturalWidth === 0) mark();
-      heroImg.addEventListener('error', mark);
-    }
 
     /* 卡片画完了，通知术语层可以挂锚点了。
        正常情况下术语层的 init 本来就排在后面，用不上这一声；

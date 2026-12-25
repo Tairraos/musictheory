@@ -1,0 +1,241 @@
+/* 手机阅读器与课程组件。表格按页阅读，音域图和琴键可横拖，目录可单独上下滑动。 */
+:root{--cards-piano:120px;--cards-accent:var(--purple);--card-tint:var(--purple-bg)}
+*{scrollbar-width:none}
+*::-webkit-scrollbar{display:none;width:0;height:0}
+[hidden],.off-page{display:none!important}
+html,body{width:100%;height:100%;overflow:hidden;overscroll-behavior:none;scroll-behavior:auto}
+body{font-size:15px;line-height:1.65;background:#eeede7}
+button,a{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button{font:inherit;cursor:pointer;color:inherit}
+button:disabled{cursor:default}
+button:focus-visible,a:focus-visible,[role=button]:focus-visible{outline:2px solid var(--cards-accent);outline-offset:1px}
+.cards-app{
+  position:fixed;inset:0;margin:auto;width:min(100%,600px);height:100vh;height:100dvh;display:flex;flex-direction:column;
+  overflow:hidden;background:var(--bg);color:var(--text);padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  box-shadow:0 0 40px #4f432c0a;
+}
+.cards-app[data-course=instrument]{--card-tint:var(--coral-bg)}
+.cards-app[data-course=lyric]{--card-tint:var(--teal-bg)}
+.cards-top,.cards-bottom{flex:none;background:var(--bg)}
+.top-row,.crumb-row,.page-nav,.piano-caption,.toc-head{display:flex;align-items:center;justify-content:space-between}
+.top-row{gap:8px;padding:9px 12px 4px}
+.icon-btn,.course-tab,.page-nav button,.toc-course{
+  height:36px;border:0;border-radius:10px;font-size:13px;font-weight:600;white-space:nowrap;
+}
+.icon-btn,.page-nav button{flex:none;display:inline-flex;align-items:center;justify-content:center;padding:0 10px;text-decoration:none;background:var(--card);border:1px solid var(--line);color:var(--text)}
+.icon-btn:active,.page-nav button:not(:disabled):active,.cover-start:active{transform:translateY(1px)}
+.top-row .top-version{flex:none;display:flex;flex-direction:column;align-items:center;gap:2px;font:500 10px/1.2 ui-monospace,monospace;color:var(--faint);letter-spacing:-.04em}
+.top-version b{font:650 13px/1.2 ui-monospace,monospace;color:var(--muted);letter-spacing:0}
+.course-tabs{display:flex;flex:1;max-width:300px;padding:3px;gap:3px;border-radius:12px;background:#eae9e3}
+.course-tab{flex:1;height:32px;background:transparent;color:var(--muted);font-size:14px}
+.course-tab.on{background:var(--card);color:var(--cards-accent);box-shadow:0 1px 4px #4c3e2521}
+.crumb-row{gap:10px;padding:3px 14px 7px;color:var(--faint);font-size:12px}
+.crumbs{flex:1;min-width:0;display:flex;align-items:center;gap:7px;white-space:nowrap}
+.crumbs b{flex:none;color:var(--cards-accent)}
+.crumbs i{font-style:normal;color:#aaa69b}
+.crumbs span{overflow:hidden;text-overflow:ellipsis}
+.page-count{flex:none;font-size:11.5px;font-variant-numeric:tabular-nums}
+.course-progress{height:3px;background:var(--line);overflow:hidden}
+.course-progress i{display:block;height:100%;width:0;background:var(--cards-accent);transition:width .18s ease-out}
+
+/* 测量容器和真实正文使用完全相同的字号、内联样式与宽度。 */
+.card-stage{position:relative;flex:1 1 auto;min-height:0;padding:11px 12px 3px;touch-action:pan-x pinch-zoom;overflow:hidden;outline:none}
+.lesson-card{width:100%;height:100%;display:flex;flex-direction:column;overflow:hidden;background:var(--card);border:1px solid var(--line);border-radius:19px;box-shadow:0 4px 10px #44381309}
+.card-heading{flex:none;display:flex;align-items:center;gap:11px;padding:14px 15px 12px;border-bottom:1px solid var(--line)}
+.section-no{flex:none;display:grid;place-items:center;width:41px;height:43px;background:var(--card-tint);border-radius:12px;color:var(--cards-accent);font:700 18px/1 ui-monospace,monospace}
+.heading-text{min-width:0}
+.heading-kicker{margin:0 0 2px;color:var(--faint);font-size:11px;line-height:1.35;font-variant-numeric:tabular-nums}
+.card-heading h1{font-size:18px;line-height:1.36;letter-spacing:-.02em;text-wrap:pretty}
+.card-body{flex:1 1 auto;min-height:0;min-width:0;overflow:hidden;padding:14px 13px 12px}
+.measure-box{position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;padding:0;overflow:visible;contain:layout style}
+.block{min-width:0;max-width:100%;display:flow-root;overflow-wrap:anywhere}
+.block + .block{margin-top:10px}
+.block .card,.block .inst,.block .scene,.block .school{margin-bottom:0}
+.block .lead{margin:0;max-width:none;font-size:15px;line-height:1.78;color:var(--muted)}
+.block .lead b{color:var(--text)}
+.block .grid2,.block .grid3,.block .schools{min-width:0;grid-template-columns:minmax(0,1fr);gap:9px}
+.block .stretch,.block .row{flex-wrap:wrap;gap:7px;min-width:0}
+.block .row>*,.block .stretch>*,.block select,.block input{max-width:100%;min-width:0}
+.block .card{padding:13px;border-radius:13px}
+/* 页间间距已由 .block 负责，去掉长文段落遗留的额外外边距。 */
+.block>.card{margin-block:0!important}
+.block .card.tight{padding:10px 11px}
+.block .card:has(> .card){padding:10px}
+.block h3{font-size:15px;line-height:1.5;margin:0 0 8px}
+.block .mini{font-size:13px;line-height:1.62}
+.block .note,.block .termnote{font-size:13px;line-height:1.6;padding:9px 10px;margin-top:9px;background:var(--gray-bg);border-radius:9px;color:var(--muted)}
+.block .big{font-size:21px}
+.block .grid2:has(#ivName){grid-template-columns:repeat(2,minmax(0,1fr))}
+.block .grid2:has(#ivName) .big{font-size:17px}
+.card-demo{display:flow-root}
+.card-demo :is(#motifChips,#motifGenChips,#ensChips){gap:5px;margin:6px 0!important}
+.card-demo .row:has(.btn){margin-block:6px}
+.card-demo .row:has(.btn) .btn{padding:5px 9px}
+.block #breathFig .mini{margin-left:66px!important}
+.block .btn,.block .chip{font-size:12.5px;min-height:32px;white-space:normal;line-height:1.45}
+.block .beat{min-width:0;max-width:36px;height:auto;aspect-ratio:1;flex:1 1 0}
+.block .beats{gap:5px}
+.block #progStrip,.block #cadStrip,.block #sevStrip{gap:4px!important;flex-wrap:wrap}
+.block :is(#progStrip,#cadStrip,#sevStrip)>div{min-width:54px!important;padding-left:2px!important;padding-right:2px!important}
+.block .kb{height:108px;margin:9px 0 0}
+.block .kb .wk .s{bottom:18px;font-size:12px}
+.block .kb .wk .n{bottom:5px;font-size:9px}
+.block .lyr-lab{width:62px}
+.block #langFig .mini{margin-left:66px!important}
+.block .lyr-tl{min-width:0}
+.block svg{max-width:100%;height:auto}
+.block .ladder rect[data-note]+text{font-size:16px}
+.block :is(#modesLadder,#chordCmp) .ladder rect+text{font-size:12px}
+
+/* 三课都以扣除钢琴后的可用高度定位方形插画，文案换行不会推移图片。 */
+.course-cover{--reserve:var(--cards-piano);--copy-space:252px;container-type:size;height:100%;display:flex;flex-direction:column;align-items:center;padding-inline:8px}
+.cards-app[data-course=theory] .course-cover{--reserve:0px}
+.cover-art{
+  --room:calc(100cqh - var(--reserve) - var(--copy-space));
+  flex:none;position:relative;aspect-ratio:1;width:min(100%,330px,max(84px,var(--room)));
+  margin-top:max(4px,calc((var(--room) - 330px) / 2));
+}
+.cover-art::before{content:'';position:absolute;inset:4%;border-radius:50%;background:radial-gradient(var(--card-tint),transparent 72%)}
+.cover-art img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;filter:drop-shadow(1px 5px 5px #4c3c251c)}
+.cover-copy{display:flex;flex-direction:column;align-items:center;text-align:center;gap:7px;max-width:340px;margin-block:auto}
+.cover-kicker{font-size:12px;font-weight:650;letter-spacing:.06em;color:var(--cards-accent)}
+.cover-copy h1{font-size:clamp(29px,8vw,37px);letter-spacing:.05em;line-height:1.25}
+.cover-subtitle{font-size:16px;color:var(--text);font-weight:600}
+.cover-intro{font-size:14px;line-height:1.75;text-wrap:pretty;color:var(--muted)}
+.cover-start{border:0;border-radius:24px;padding:10px 24px;font-weight:600;font-size:15px;background:var(--cards-accent);color:#fff;margin-top:8px;box-shadow:0 5px 13px color-mix(in srgb,var(--cards-accent) 22%,transparent)}
+.cover-start span{margin-left:6px}
+
+/* 表格本身不滚动。窄表保留横向对比，长字段表将列名放回每条记录旁。 */
+.block .tscroll{width:100%;min-width:0;max-width:100%}
+.block table{width:100%;table-layout:fixed;font-size:13px;line-height:1.5}
+.block :is(th,td){min-width:0;vertical-align:top;padding:8px 5px;white-space:normal;overflow-wrap:anywhere}
+.block th{font-weight:600;line-height:1.45;color:var(--cards-accent);background:var(--card-tint)}
+.block th:first-child{border-radius:7px 0 0 0}
+.block th:last-child{border-radius:0 7px 0 0}
+.block td :is(.q,.pill,.tag,.mono,.dots-cell){white-space:normal;overflow-wrap:anywhere;max-width:100%}
+.block td .q{padding-inline:4px}
+.block tr.click td{vertical-align:middle}
+.block table:has(#ivTable) th:first-child{width:23%}
+.block table:has(#ivTable) th:nth-child(2){width:21%}
+.block table:has(#ivTable) th:last-child{width:8%}
+.block table:has(#keyTable) th:first-child{width:15%}
+.block table:has(#keyTable) th:nth-child(3){width:16%}
+.block table:has(#degTable) th:first-child,.block table:has(#degTable) th:last-child{width:16%}
+.block table:has(#albumTable) th:nth-child(2){width:19%!important}
+.block table:has(#gfFormulaTable) th:first-child{width:23%!important}
+.block #termTable td:first-child,.block table:has(#checkList) th:first-child{width:35%}
+.block .field-label{display:none}
+.block .field-value{display:contents}
+.block .field-table{display:block}
+.block .field-table tbody{display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.block .field-table thead{display:none}
+.block .field-table tr{display:block;border:1px solid var(--line);border-radius:10px}
+.block .field-table td{display:grid;grid-template-columns:minmax(0,26%) minmax(0,1fr);gap:4px;width:100%;padding:6px 3px 6px 9px;line-height:1.5;border:0}
+.block .field-table td+td{border-top:1px solid var(--gray-bg)}
+.block .field-table td:first-child{border-radius:9px 9px 0 0;background:var(--card-tint);color:var(--cards-accent);font-weight:600}
+.block .field-table .field-label{display:block;color:var(--faint);font:500 12px/1.6 -apple-system,BlinkMacSystemFont,"PingFang SC",sans-serif}
+.block .field-table .field-value{display:block;min-width:0;padding-right:6px;overflow-wrap:anywhere}
+.block .rchart-wrap{max-width:100%;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;touch-action:pan-x}
+.block .rchart{display:block;width:700px;max-width:none;height:auto}
+.block .range-chart-page+.range-chart-page{margin-top:10px}
+.block .inst{padding:11px 12px;border-radius:12px}
+.block .inst .inst-terms{margin-top:7px;padding-top:7px}
+.block .inst .inst-left{min-width:0}
+.block .inst .inst-right{min-width:0}
+.block .inst-h{flex-wrap:wrap;gap:5px 7px;font-size:14px}
+.block .inst-body{grid-template-columns:minmax(0,1fr);gap:9px}
+.block .facts{grid-template-columns:1fr 1fr;gap:5px 10px}
+.block .facts dt,.block .facts dd{font-size:12.5px}
+.block .inst-right p{font-size:13px;margin:0 0 5px}
+.block .swipe-top{font-size:11px}
+.block .terms-card+.terms-card{margin-top:8px}
+.block .term-target td{background:var(--amber-bg)}
+.block .scene{padding:11px 12px}
+.block .scene h4{font-size:15px}
+.block .scene p{font-size:13px;line-height:1.55;margin-bottom:7px}
+.block .scene .pills{gap:4px}
+.block .scene .tag{font-size:11px;padding:2px 6px}
+.block .school{padding:12px}
+.block .gpanel{grid-template-columns:1fr}
+
+/* 原课的播放、琴键与图形高亮在同一次发音中更新。 */
+.card-action{cursor:pointer;transition:background .12s,border-color .12s,box-shadow .12s}
+.card-action.playing,.card-action.playing td{border-color:var(--purple);background:var(--purple-bg);color:var(--purple);box-shadow:inset 0 0 0 1px var(--purple)}
+.card-action.playing .tri{color:var(--coral)}
+.card-action.card-note-lit{border-color:var(--coral);box-shadow:inset 0 -3px var(--coral)}
+.ladder .card-note-lit,.lyr-b.card-note-lit{fill:#D85A30!important;stroke:#993C1D!important;stroke-width:2!important;background:var(--coral);color:white;filter:drop-shadow(0 0 4px #dc542680)}
+.ladder circle.card-note-lit{r:8;fill:#ffbf53!important}
+.ladder .card-note-lit+text{fill:#fff!important}
+.page-nav{height:50px;gap:6px;padding:6px 12px}
+.page-nav button{font-size:12.5px}
+.page-nav button:disabled{opacity:.35}
+.swipe-hint{text-align:center;color:var(--faint);font-size:11px;white-space:nowrap}
+.piano-dock{height:var(--cards-piano);padding:0 10px 8px;border-top:1px solid var(--line);background:var(--card)}
+.piano-caption{height:32px;gap:6px;font-size:11px;color:var(--faint);white-space:nowrap}
+.note-readout{flex:1;min-width:0;overflow:hidden;text-align:center;font:650 12px/1.6 ui-monospace,monospace;color:var(--purple)}
+#dockRead:empty::before{content:'点键弹奏';font:400 11px/1.5 sans-serif;color:var(--faint)}
+#dockRead .kc{display:inline-block;padding:0 4px;margin:1px;border-radius:5px;background:var(--purple-bg);font-style:normal}
+#pianoStop{padding:5px 7px;border:0;background:transparent;font-size:12px;color:var(--coral);font-weight:600}
+#pianoStop:disabled{color:var(--faint);opacity:.6}
+.kb.piano{height:calc(100% - 32px);margin:0;border-radius:9px;touch-action:none}
+.piano.kb .wk .s{bottom:13px;font-size:10px}
+.piano.kb .wk .n{bottom:3px;font-size:9px}
+.piano.kb .bk .n{bottom:4px;font-size:8px}
+.piano.kb .bk .n .o{display:none}
+.piano.kb .wk.on{box-shadow:inset 0 -2px var(--purple)}
+
+/* 目录内部可滑，背景禁止点击和键盘聚焦。 */
+.toc-overlay{position:fixed;inset:0;z-index:60;background:#23201957;display:flex;align-items:flex-end;justify-content:center;padding:10px 10px max(10px,env(safe-area-inset-bottom))}
+.toc-panel{width:min(500px,100%);height:84vh;height:84dvh;padding:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg);border:1px solid var(--line);border-radius:20px;box-shadow:0 18px 50px #0002}
+.toc-head{flex:none;padding:13px 15px 8px}
+.toc-head strong{display:block;font-size:18px;line-height:1.4}
+.toc-head span,.toc-head .ver{font-size:11px;color:var(--faint)}
+.toc-courses{display:flex;gap:5px;padding:4px 12px 8px;border-bottom:1px solid var(--line)}
+.toc-course{flex:1;min-width:0;background:var(--card);color:var(--muted);border:1px solid var(--line);font-size:12px}
+.toc-course.on{color:var(--purple);border-color:var(--purple);background:var(--purple-bg)}
+.toc-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:3px 14px 12px}
+.toc-item{width:100%;display:flex;align-items:center;gap:10px;text-align:left;border:none;border-bottom:1px solid var(--line);background:transparent;padding:11px 3px}
+.toc-item .n{flex:none;width:30px;font:600 12px ui-monospace,monospace;color:var(--faint)}
+.toc-item .t{flex:1;font-size:14px;line-height:1.5}
+.toc-item small{display:block;color:var(--faint);font-size:11px;font-weight:400}
+.toc-item .s{flex:none;width:8px;height:8px;border-radius:50%;border:1px solid var(--line2)}
+.toc-item.done .s{background:var(--green);border-color:var(--green)}
+.toc-item.current{color:var(--purple);font-weight:650}
+.toc-item.current .s{background:var(--purple);border-color:var(--purple);box-shadow:0 0 0 3px var(--purple-bg)}
+.rotate-mask{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;font-size:20px;font-weight:700}
+.rotate-mask span{font-size:12px;font-weight:400;color:var(--muted)}
+#toast.cards-toast{bottom:calc(56px + env(safe-area-inset-bottom));max-width:90%;width:max-content;white-space:normal;pointer-events:none}
+@media(max-width:380px){
+  .top-row{padding-inline:8px;gap:5px}
+  .course-tabs{gap:1px}
+  .course-tab{font-size:13px}
+  .icon-btn,.page-nav button{padding-inline:8px;font-size:12px}
+  .top-row .top-version{font-size:9px}
+  .card-stage,.page-nav{padding-inline:8px}
+  .card-heading{padding-inline:12px}
+  .card-heading h1{font-size:17px}
+  .card-body:not(.measure-box){padding-inline:9px}
+  .swipe-hint{font-size:10px}
+  .toc-course{font-size:11px}
+  .block .card{padding:10px}
+  .block .btn.sm{padding-inline:7px}
+}
+@media(max-height:700px){
+  :root{--cards-piano:104px}
+  .top-row{padding-top:5px;padding-bottom:2px}
+  .crumb-row{padding-block:2px 4px}
+  .card-stage{padding-top:7px}
+  .card-heading{padding-block:8px}
+  .section-no{width:35px;height:36px;font-size:15px}
+  .card-body:not(.measure-box){padding-block:8px}
+  .block .kb{height:88px}
+  .page-nav{height:44px}
+  .page-nav button{height:33px}
+  .piano-caption{height:28px}
+  .kb.piano{height:calc(100% - 28px)}
+  .course-cover{--copy-space:205px}
+  .cover-copy{gap:4px}
+  .cover-intro{font-size:13px;line-height:1.55}
+  .cover-start{padding:8px 22px;margin-top:5px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}

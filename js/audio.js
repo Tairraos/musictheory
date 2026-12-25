@@ -134,7 +134,8 @@ function newBus(lifeMs){
 
 /* killBuses()：把所有总线 40ms 淡出到 0 再断开——直接断会"啪"一声 */
 function killBuses(){
-  const A = ac(), now = A.currentTime;
+  if (!AC || !BUSES.length) return;
+  const A = AC, now = A.currentTime;
   BUSES.forEach(b => { try {
     b.gain.cancelScheduledValues(now);
     b.gain.setValueAtTime(b.gain.value, now);
@@ -154,8 +155,8 @@ function killBuses(){
  *   kind 不认识时回落 piano（配置写错也不炸）。
  *   bus 参数让整条播放挂在同一总线上，可被 killBuses 整体静音。
  *   bend：可选的滑音终点（半音数），用于"下坠""上冲"这类运动状态 */
-function voice(midi, at, dur, gain, kind, bus, litKey, bend){
-  flashKey(midi, at, (dur || 0.9) * 500, litKey);   /* 闪光保持音符时长的一半 */
+function voice(midi, at, dur, gain, kind, bus, litKey, bend, manual){
+  flashKey(midi, at, (dur || 0.9) * 500, litKey, manual);   /* 闪光保持音符时长的一半 */
   const A = ac(), t = at, out = bus || MASTER;
   const T = TONES[kind] || TONES.piano;
   const g = A.createGain(), lp = A.createBiquadFilter();
@@ -249,6 +250,7 @@ const MET = {
   timer: null, bpm: 90, beats: 4, cur: 0, next: 0,
   start(){
     ac(); this.stop(); this.cur = 0; this.next = ac().currentTime + 0.1;
+    this.bus = AC.createGain(); this.bus.connect(MASTER);
     const self = this;
     this.timer = setInterval(() => {
       const A = ac();
@@ -262,14 +264,15 @@ const MET = {
     o.type = 'square'; o.frequency.value = strong ? 1500 : 1000;
     g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(strong ? 0.3 : 0.16, t + 0.002);
     g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
-    o.connect(g); g.connect(MASTER); o.start(t); o.stop(t + 0.06);
-    const delay = Math.max(0, (t - A.currentTime) * 1000), dots = $$('#metBeatsDots .beat');
-    setTimeout(() => { if (!this.timer) return; dots.forEach(d => d.classList.remove('hit')); dots[beat] && dots[beat].classList.add('hit'); }, delay);
+    o.connect(g); g.connect(this.bus); o.start(t); o.stop(t + 0.06);
+    const bus = this.bus, delay = Math.max(0, (t - A.currentTime) * 1000), dots = $$('#metBeatsDots .beat');
+    setTimeout(() => { if (this.bus !== bus) return; dots.forEach(d => d.classList.remove('hit')); dots[beat] && dots[beat].classList.add('hit'); }, delay);
     this.cur++;
   },
   /* stop()：停表并清掉圆点高亮，顺带把键盘视口复位 */
   stop(){
     if (this.timer){ clearInterval(this.timer); this.timer = null; }
+    if (this.bus){ this.bus.disconnect(); this.bus = null; }
     $$('#metBeatsDots .beat').forEach(d => d.classList.remove('hit'));
     kbUserPanned = false; kbAuto = false; kbHomeAll(500);
   }

@@ -6,7 +6,7 @@
  *
  * 依赖：data.js / utils.js / svg.js / keyboard.js / playback.js / audio.js
  *       （都在运行时调用，加载顺序见 index.html 底部）
- * 被谁用：app.js（init 时逐个调用 build* 函数）
+ * 被谁用：cards-theory.js（调用 initTheory 装配全部乐理控件）
  *
  * 命名约定：buildXxx = 装配某一区界面并绑定事件；
  *           renderXxx = 只重画（不改绑定）；playXxx = 只发声。
@@ -30,17 +30,29 @@ function buildSelects(){
   ms.onchange = () => { state.mode = ms.value; renderKB(); refreshAll(); };
 }
 
+/* 章节 DOM 就绪后装配一次，翻页不重新绑定。 */
+function initTheory(){
+  $('#playScaleBtn').onclick = playScaleUp;
+  $('#playScaleDownBtn').onclick = playScaleDown;
+  $$('[data-play]').forEach(b => { b.onclick = playExample; });
+  $('#clearBtn').onclick = () => { stopAll(); toast('已停止'); };
+  buildSelects(); renderKB(); kbDragInit(); buildIV(); buildIVTable(); buildMinor3(); buildModes(); buildPenta();
+  buildChords(); buildCadence(); buildProg(); buildTempo(); buildMeter(); buildGroove(); buildTexTable(); buildForm(); buildShuffle(); buildLyric(); buildKey(); buildScenes();
+  buildEnsemble(); buildMotif(); buildMotifGen(); buildSeventh(); buildMod(); buildCheat(); buildExotic(); buildCanghai(); refreshAll();
+  wrapTables();
+}
+
 /* 播放音阶（上行两个八度）/ 下行 */
-$('#playScaleBtn').onclick = () => {
+function playScaleUp(){
   const m = M_OF(state.mode), base = midiOct(state.root, 4), steps = [];
   for (let o = 0; o < 2; o++) m.semis.forEach((sv, i) => steps.push({ at: (o * m.semis.length + i) * 0.3, m: base + sv + o * 12, d: 1, g: 0.4 }));
   seq(steps);
-};
-$('#playScaleDownBtn').onclick = () => {
+}
+function playScaleDown(){
   const m = M_OF(state.mode), base = midiOct(state.root, 4), steps = [];
   for (let o = 1; o >= 0; o--) m.semis.slice().reverse().forEach((sv, i) => steps.push({ at: ((1 - o) * m.semis.length + i) * 0.28, m: base + sv + o * 12, d: 0.9, g: 0.4 }));
   seq(steps);
-};
+}
 
 /* ============ 第 01 节 · 半音、全音与音程 ============ */
 
@@ -83,9 +95,8 @@ function buildIVTable(){
 /* 页面上所有 <button data-play="..."> 的统一入口。
  * 每个按钮只点亮自己那一节的示意图（LIT 映射），避免"弹大三却把小三的键也点亮"；
  * 带节拍器的对比（弱起/切分）在这里混入 c=1 的拍点步骤 */
-document.querySelectorAll('[data-play]').forEach(b => {
-  b.onclick = () => {
-    const k = b.dataset.play, R = state.root;
+function playExample(){
+    const k = this.dataset.play, R = state.root;
     const LIT = {
       major: 'ladderMajor', majorChord: 'ladderMajor', sameUp: 'ladderMajor',
       minor: 'ladderMinor', minorChord: 'ladderMinor', sameDown: 'ladderMinor',
@@ -119,8 +130,7 @@ document.querySelectorAll('[data-play]').forEach(b => {
       for (let i = 0; i < 9; i++) st.push({ at: i * 0.4, c: 1, strong: (i % 2 === 0), dot: i % 8 });
       [0,0,2,2,4,4,5,5].forEach((iv, i) => st.push({ at: i * 0.4 + (sy ? 0.2 : 0), m: b + iv, d: 0.3, g: 0.42 }));
       seq(st, sel); }
-  };
-});
+}
 
 /* 第 02 节 · 小调的三种形态 */
 function buildMinor3(){
@@ -403,11 +413,11 @@ function renderCad(){
 function playTempoMelody(t){
   const spb = 60 / t.b, mel = [0,2,4,5,7,5,4,2,0];
   seq(mel.map((iv, i) => ({ at: i * spb, m: midiOct(state.root, 4) + iv, d: spb * 0.9, g: 0.38 })), '');   /* 本节无示意图：不亮任何方块 */
-  const dots = $$('#tempoBeats .beat');
+  const dots = $$('#tempoBeats .beat'), tok = TOKEN;
   mel.forEach((_, i) => {
-    setTimeout(() => { dots.forEach(d => d.classList.remove('hit')); dots[i % 4] && dots[i % 4].classList.add('hit'); }, 60 + i * spb * 1000);
+    setTimeout(() => { if (tok !== TOKEN) return; dots.forEach(d => d.classList.remove('hit')); dots[i % 4] && dots[i % 4].classList.add('hit'); }, 60 + i * spb * 1000);
   });
-  setTimeout(() => dots.forEach(d => d.classList.remove('hit')), mel.length * spb * 1000 + 500);
+  setTimeout(() => { if (tok === TOKEN) dots.forEach(d => d.classList.remove('hit')); }, mel.length * spb * 1000 + 500);
 }
 
 /* setTempoInfo(t)：4 个拍点圆点 + 术语说明 */
@@ -472,17 +482,18 @@ function renderMeter(m){
 
 /* playMeter(m)：用钢琴音把拍号的强弱"打"出来（强拍高、弱拍低） */
 function playMeter(m){
+  stopAll(); kbAuto = true;
   LIT_SEL = '';   /* 本节无示意图，不点亮任何方块 */
-  kbUserPanned = false; kbAuto = true; kbHomeAll(500);
   const spb = 0.55, A = ac(), now = A.currentTime, dots = $$('#meterBeats .beat');
+  const tok = TOKEN, bus = newBus((m.b.length * spb + 1) * 1000);
   m.b.forEach((v, i) => {
     if (v > 0){
       const strong = v >= 0.8;
-      voice(strong ? 72 : 67, now + 0.05 + i * spb, strong ? 0.5 : 0.3, strong ? 0.4 : 0.26, 'piano');
+      voice(strong ? 72 : 67, now + 0.05 + i * spb, strong ? 0.5 : 0.3, strong ? 0.4 : 0.26, 'piano', bus);
     }
-    setTimeout(() => { dots.forEach(d => d.classList.remove('hit')); dots[i] && dots[i].classList.add('hit'); }, 60 + i * spb * 1000);
+    setTimeout(() => { if (tok !== TOKEN) return; dots.forEach(d => d.classList.remove('hit')); dots[i] && dots[i].classList.add('hit'); }, 60 + i * spb * 1000);
   });
-  setTimeout(() => { dots.forEach(d => d.classList.remove('hit')); kbAuto = false; kbHomeAll(500); }, m.b.length * spb * 1000 + 400);
+  setTimeout(() => { if (tok !== TOKEN) return; dots.forEach(d => d.classList.remove('hit')); finishPlayback(); }, m.b.length * spb * 1000 + 400);
 }
 
 /* ============ 第 10 节 · 曲式：12 小节布鲁斯 ============ */
@@ -734,10 +745,10 @@ function buildLangTiming(){
   if (!$('#langFig')) return;
 
   $('#langFig').innerHTML = L.rows.map(r => {
-    const boxes = r.syl.map(s => {
+    const boxes = r.syl.map((s, i) => {
       const sq = !s.s && s.d < NARROW_BEAT;
       const cls = s.s ? 'str' : (r.id === 'zh' ? '' : 'wk') + (sq ? ' sq' : '');
-      return `<div class="lyr-b ${cls}" style="left:${s.b / TOT * 100}%;width:${s.d / TOT * 100}%" title="${s.t}">${sq ? '' : s.t}</div>`;
+      return `<div class="lyr-b ${cls}" data-lit="lt${r.id}_${i}" style="left:${s.b / TOT * 100}%;width:${s.d / TOT * 100}%" title="${s.t}">${sq ? '' : s.t}</div>`;
     }).join('');
     return `<div class="lyr-row">
         <div class="lyr-lab">${r.n}</div>
@@ -786,7 +797,7 @@ function buildCanton(){
   const row = (lab, d, cls) => `<div class="lyr-row">
       <div class="lyr-lab">${lab}</div>
       <div class="lyr-tl" style="--beats:${TOT}">
-        <div class="lyr-b ${cls}" style="left:0;width:${d / TOT * 100}%">${C.demo.ch}</div>
+        <div class="lyr-b ${cls}" data-lit="${cls === 'bad' ? 'ctErr' : 'ctOk'}" style="left:0;width:${d / TOT * 100}%">${C.demo.ch}</div>
         ${d < TOT ? `<div class="lyr-b wk" style="left:${d / TOT * 100}%;width:${(1 - d / TOT) * 100}%">停住</div>` : ''}
       </div>
     </div>`;
@@ -937,8 +948,8 @@ function buildMod(){
 
 /* buildCheat()：术语表 + 顺口溜 + 自查清单（数据在 data.js） */
 function buildCheat(){
-  $('#termTable').innerHTML = TERMS.map(t => `<tr><td style="width:172px"><b>${t[0]}</b></td><td class="mini">${t[1]}</td></tr>`).join('');
-  $('#checkList').innerHTML = CHECKLIST.map(r => `<tr><td style="width:230px"><b>${r[0]}</b></td><td class="mini">${r[1]}</td></tr>`).join('');
+  $('#termTable').innerHTML = TERMS.map(t => `<tr><td><b>${t[0]}</b></td><td class="mini">${t[1]}</td></tr>`).join('');
+  $('#checkList').innerHTML = CHECKLIST.map(r => `<tr><td><b>${r[0]}</b></td><td class="mini">${r[1]}</td></tr>`).join('');
 }
 
 /* ============ 换调联动 ============ */
@@ -1082,8 +1093,8 @@ function renderEnsemble(){
   $('#ensMel').innerHTML = `<div class="lyr-row">
       <div class="lyr-lab">旋律 · ${TOT} 拍</div>
       <div class="lyr-tl" style="--beats:${TOT}">` +
-    E.melody.map(n =>
-      `<div class="lyr-b str" style="left:${n.b / TOT * 100}%;width:${n.d / TOT * 100}%">${noteName(base + n.s)}</div>`
+    E.melody.map((n, i) =>
+      `<div class="lyr-b str" data-lit="ens${i}" data-note="${base + n.s}" style="left:${n.b / TOT * 100}%;width:${n.d / TOT * 100}%">${noteName(base + n.s)}</div>`
     ).join('') + `</div></div>`;
 
   /* 三层分工表：音区 / 密度 / 起音——判断"会不会打架"就看这三列 */
@@ -1210,22 +1221,4 @@ function buildMotif(){
       <td class="mini">${h.hear}</td>
       <td class="mini" style="color:var(--coral)">${h.wrong}</td></tr>`).join('');
   }
-}
-
-/* ============ 窄屏表格横滑（两页共用） ============
- * th 是 nowrap 的，多列表格的 min-content 在 390px 下会超过容器，
- * 表格被撑出去，**最后一列直接看不见**。
- * 做法：给每张表套一层 .tscroll，窄屏时表格拿到 min-width，
- * 在自己那一层里横滑。桌面端不生效，所以看不出差别。
- * 必须在所有 build* 之后再跑——表格是装配时才生成的。 */
-function wrapTables(){
-  $$('table').forEach(t => {
-    if (t.parentNode && t.parentNode.classList.contains('tscroll')) return;
-    const w = document.createElement('div');
-    /* 四列以上才算"宽表"：两三列的表在窄屏本来就放得下，
-       硬撑宽只会让整页到处都要横滑。 */
-    w.className = 'tscroll' + (t.querySelectorAll('thead th').length >= 4 ? ' wide' : '');
-    t.parentNode.insertBefore(w, t);
-    w.appendChild(t);
-  });
 }

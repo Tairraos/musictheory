@@ -82,7 +82,8 @@ function kbHomeAll(ms){
 function kbFollow(kb, el){
   if (kb.dataset.fixed != null) return;    /* 固定键盘（hero）不参与视口管理 */
   if (kbUserPanned) return;
-  if (performance.now() < kbResetUntil) return;
+  if (performance.now() < kbResetUntil && !kb.hasAttribute('data-concert')) return;
+  if (kb._ka) kbAnimTo(kb, kb.scrollLeft, 0);
   const sl = kb.scrollLeft, cw = kb.clientWidth, l = el.offsetLeft, w = el.offsetWidth;
   if (sl <= l + 4 && l + w <= sl + cw + 4) return;              /* 完整可见：不动 */
   kbAnimTo(kb, sl > l + 4 ? l : l + w - cw, 0);                /* 视口左外→贴左缘进入；右外→贴右缘进入 */
@@ -94,9 +95,10 @@ function kbPlayStart(){ kbUserPanned = false; kbAuto = true; kbHomeAll(500); }
 /* 单击奏响一个键（与旧版键上 onclick 的行为一致：清 SVG 高亮作用域 + 按压动效 + 发声） */
 function kbTap(kb, el){
   if (!el) return;
-  LIT_SEL = '';
   el.classList.add('press'); setTimeout(() => el.classList.remove('press'), 140);
-  voice(+el.dataset.m, ac().currentTime + 0.02, 1.3, 0.42);
+  try {
+    voice(+el.dataset.m, ac().currentTime + 0.02, 1.3, 0.42, 'piano', newBus(1600), null, 0, true);
+  } catch (err) { toast('当前浏览器无法播放声音'); }
 }
 
 /* 键盘交互：pointer 一套事件同时覆盖鼠标和触屏，"单击弹奏"与"拖动平移"并存。
@@ -158,11 +160,12 @@ function renderKB(){
     const { lo, hi, top } = kbRange(kb);
     const W = kb.clientWidth || 900;
     const deg = scaleDegrees();
+    const shift = kb.hasAttribute('data-concert') ? 0 : state.root;
     const whites = [], blacks = [];
     for (let oct = lo; oct <= hi; oct++){
       const tp = (oct === hi) ? top : 11;
-      [0,2,4,5,7,9,11].forEach(p => { if (p <= tp) whites.push({ p, o: oct, m: midiOct(0, oct) + p + state.root }); });
-      [1,3,6,8,10].forEach(p => { if (p <= tp) blacks.push({ p, o: oct, m: midiOct(0, oct) + p + state.root }); });
+      [0,2,4,5,7,9,11].forEach(p => { if (p <= tp) whites.push({ p, o: oct, m: midiOct(0, oct) + p + shift }); });
+      [1,3,6,8,10].forEach(p => { if (p <= tp) blacks.push({ p, o: oct, m: midiOct(0, oct) + p + shift }); });
     }
     /* 可视窗固定 14 个白键：键宽 = 容器宽 / 14；超出的键溢出左右，靠拖拽/自动跟随看 */
     const wW = W / KB_VIS_W;
@@ -174,6 +177,7 @@ function renderKB(){
       d.className = 'wk' + (deg.has(k.m) ? ' on' : '');
       d.style.cssText = `left:${i * wW}px;width:${wW - 1}px`;
       d.dataset.m = k.m;
+      d.setAttribute('role', 'button'); d.setAttribute('aria-label', noteName(k.m));
       const n = deg.get(k.m);
       d.innerHTML = (n ? `<span class="s">${n}</span>` : '') + `<span class="n">${noteName(k.m)}</span>`;
       /* 发声不绑 click：pointer capture 会把 click 重定向到 .kb 容器（见 kbDragInit），
@@ -187,6 +191,7 @@ function renderKB(){
       d.className = 'bk' + (deg.has(k.m) ? ' on' : '');
       d.style.cssText = `left:${((k.o - lo) * 7 + bIdx[k.p] + 1) * wW - wW * 0.31}px;width:${wW * 0.62}px`;
       d.dataset.m = k.m;
+      d.setAttribute('role', 'button'); d.setAttribute('aria-label', noteName(k.m));
       /* 黑键名拆成音名/八度两个 span：窄屏键宽只有 ~13px，"C♯4" 整串会溢出，
          隐藏八度只留 "C♯"（见 CSS 700px 断点） */
       const nm = noteName(k.m);

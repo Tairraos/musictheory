@@ -26,7 +26,7 @@ function ladderSVG(semis, opts){
   opts = opts || {};
   const step = opts.step || 15, top = opts.top || 54, H = opts.H || 272;
   const LCELL = TOTW / 13, BW = 44;                 /* 13 列：0–11 半音 + 1 个八度列 */
-  const cx = sv => X0 + LCELL * (sv % 12) + (sv >= 12 ? LCELL : 0) + LCELL / 2;
+  const cx = sv => X0 + LCELL * sv + LCELL / 2;
   const base = midiOct(opts.root || 0, 4);
   const main = opts.main || '#534AB7';
   let s = `<svg viewBox="0 0 680 ${H}" width="100%" class="ladder" role="img">`;
@@ -239,7 +239,7 @@ function toneLineSVG(words){
       } else {
         g += `<line x1="${x}" y1="${yOf(a)}" x2="${x}" y2="${yOf(b)}" stroke="${color}" stroke-width="3" stroke-linecap="round"/>`;
       }
-      g += `<circle cx="${x}" cy="${yOf(a)}" r="3.4" fill="${color}"/>`;
+      g += `<circle data-lit="${flip ? 'flip' : 'fit'}${i}" data-note="${midiOct(0, 4) + a}" cx="${x}" cy="${yOf(a)}" r="3.4" fill="${color}"/>`;
       g += `<circle cx="${x}" cy="${yOf(b)}" r="2.6" fill="${color}" opacity=".5"/>`;
       if (i < n - 1){
         const nx = cx(i + 1), na = shape(words[i + 1][1])[flip ? 'flip' : 'fit'][0];
@@ -524,14 +524,14 @@ function motifGenSVG(method){
 
   /* 母动机：浅色、细线、空心点——它是"底稿" */
   s += `<polyline fill="none" stroke="#CFCABE" stroke-width="2" stroke-dasharray="4 3" points="${base.map(n => `${X(n.b)},${Y(n.s)}`).join(' ')}"/>`;
-  base.forEach(n => {
-    s += `<circle cx="${X(n.b)}" cy="${Y(n.s)}" r="4" fill="#fff" stroke="#CFCABE" stroke-width="2"/>`;
+  base.forEach((n, i) => {
+    s += `<circle data-lit="base${i}" data-note="${midiOct(0, GEN.oct) + n.s}" cx="${X(n.b)}" cy="${Y(n.s)}" r="4" fill="#fff" stroke="#CFCABE" stroke-width="2"/>`;
   });
 
   /* 派生结果：深色实线 + 实心点 */
   s += `<polyline fill="none" stroke="#D85A30" stroke-width="3" points="${cur.map(n => `${X(n.b)},${Y(n.s)}`).join(' ')}"/>`;
-  cur.forEach(n => {
-    s += `<circle cx="${X(n.b)}" cy="${Y(n.s)}" r="4.5" fill="#D85A30"/>`;
+  cur.forEach((n, i) => {
+    s += `<circle data-lit="derived${i}" data-note="${midiOct(0, GEN.oct) + n.s}" cx="${X(n.b)}" cy="${Y(n.s)}" r="4.5" fill="#D85A30"/>`;
   });
 
   /* 图例 */
@@ -566,8 +566,8 @@ function motifContourSVG(){
   s += `<polyline fill="none" stroke="#AFA9EC" stroke-width="3" points="${pts(M.versions[0].notes)}"/>`;
   s += `<polyline fill="none" stroke="#534AB7" stroke-width="3" points="${pts(M.versions[1].notes)}"/>`;
   M.versions.forEach((v, vi) => {
-    v.notes.forEach(n => {
-      s += `<circle cx="${X(n.b)}" cy="${Y(n.s)}" r="4.5" fill="${vi ? '#534AB7' : '#AFA9EC'}"/>`;
+    v.notes.forEach((n, i) => {
+      s += `<circle data-lit="motif${vi}-${i}" data-note="${midiOct(0, M.oct) + n.s}" cx="${X(n.b)}" cy="${Y(n.s)}" r="4.5" fill="${vi ? '#534AB7' : '#AFA9EC'}"/>`;
     });
   });
 

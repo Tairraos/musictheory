@@ -21,6 +21,17 @@ function toast(m){
   t._h = setTimeout(() => t.classList.remove('show'), 1800);
 }
 
+/* 统一标出每张表的分页边界；较宽的表格在卡片上按字段展示。 */
+function wrapTables(){
+  $$('table').forEach(table => {
+    if (table.parentElement.classList.contains('tscroll')) return;
+    const wrapper = document.createElement('div');
+    wrapper.className = 'tscroll' + (table.querySelectorAll('thead th').length >= 4 ? ' wide' : '');
+    table.before(wrapper);
+    wrapper.append(table);
+  });
+}
+
 /* ---- 音高换算 ---- */
 
 /* MIDI 号 → 频率（Hz）。基准：A4 = MIDI 69 = 440Hz，十二平均律 */

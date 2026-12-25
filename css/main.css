@@ -1,19 +1,4 @@
-/* ==========================================================================
- * 《姐弟厨师团——乐理课》 · 全站样式（css/main.css）
- * --------------------------------------------------------------------------
- * 本文件由原单文件 index.html 的 <style> 原样拆出，规则与顺序未做任何改动
- * （CSS 层叠依赖声明顺序，重排规则有风险），仅补充分区注释便于维护。
- *
- * 目录（按本文件出现顺序）：
- *   1. 设计令牌（CSS 变量）          2. Reset 与基础排版
- *   3. 左侧导航 #nav                 4. 主内容区 .wrap 与页头 .hero
- *   5. 章节标题 / 引导语             6. 卡片与网格
- *   7. 按钮 /  chip / 表单控件       8. 钢琴键盘 .kb（核心组件）
- *   9. "正在响"读出区与播放三角      10. 表格 / 徽标 / 药丸
- *  11. 拍点圆点 / 进行条高亮         12. 场景卡片 / 工具类
- *  13. 常驻底栏钢琴 #dock            14. Toast 轻提示
- *  15. 响应式断点（≤1000px 顶栏、≤700px 紧凑）
- * ========================================================================== */
+/* 课程组件通用样式；一屏布局与表格分页见 cards.css。 */
 
 /* ---------- 1. 设计令牌：全站配色集中在这里，改色调只动这一段 ---------- */
 :root{
@@ -28,16 +13,7 @@
   --green:#3B6D11; --green-bg:#EAF3DE;
   --red:#A32D2D; --red-bg:#FCEBEB;
   --gray-bg:#F1EFE8;
-  /* 版面宽度：三者必须联动，否则右边缘对不齐（详见下方 .wrap 的注释）。
-     --read  = 正文可读宽度，段落一律不超过它（14px 中文约 56 字/行，再宽就要串行）
-     --pad-c = .card 的左右内边距，卡片文字区 = 卡片外宽 - 2×--pad-c
-     --pad-w = .wrap 的左右内边距
-     卡片外宽定为 --read + 2×--pad-c，这样卡片的右边缘正好落在段落的右边缘上 */
-  --read:790px;
   --pad-c:22px;
-  --pad-w:32px;
-  --card-out:calc(var(--read) + var(--pad-c) * 2);   /* 834px */
-  --wrap-out:calc(var(--card-out) + var(--pad-w) * 2); /* 898px */
 }
 
 /* ---------- 2. Reset 与基础排版 ---------- */
@@ -51,70 +27,9 @@ body{
 /* 等宽字体类：音名、级数、BPM 等"代码味"文本统一用它 */
 .mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
 
-/* ---------- 3. 左侧固定导航（≤1000px 时变为顶部横滚条，见文件末尾断点） ---------- */
-#nav{
-  position:fixed; left:0; top:0; bottom:0; width:196px; padding:28px 16px;
-  border-right:1px solid var(--line); background:var(--bg); overflow-y:auto; z-index:50;
-}
-#nav .brand{font-size:15px; font-weight:600; padding:0 10px 4px; letter-spacing:.5px}
-#nav .brand small{display:block;font-size:11px;font-weight:400;color:var(--muted);letter-spacing:0}
-#nav a{
-  display:block; padding:7px 10px; margin:2px 0; border-radius:8px;
-  color:var(--muted); text-decoration:none; font-size:13px; transition:.15s;
-}
-#nav a:hover{background:#EDEBE4;color:var(--text)}
-#nav a.on{background:var(--purple-bg);color:var(--purple);font-weight:500}
-
-/* ---------- 4. 主内容区与页头 ---------- */
-/* 内容区宽度 = --wrap-out（898）。这样 .card 的右边缘与 .lead 段落的右边缘
-   正好落在同一条竖线上——两者宽度差恰好是一张卡片的左右内边距（44px）。
-   改宽度时只动 :root 里的 --read / --pad-* 三个变量，别在这里写死数字 */
-.wrap{margin-left:196px; padding:0 var(--pad-w) 100px; max-width:var(--wrap-out)}
-.hero{padding:32px 0 36px}
-/* 插画自带标题，页面不再重复放 h1（.hero h1 规则已移除） */
-
-/* 页头两栏：左边插画、右边介绍；窄屏叠成竖排，插画居中 */
-/* 插图是透明底 PNG（羊皮纸轮廓），**可以**加阴影——但必须用 filter:drop-shadow，
-   不能用 box-shadow：box-shadow 画的是元素的**矩形盒**阴影，会在羊皮纸四周留下
-   一圈方形灰印；drop-shadow 按像素 alpha 通道算，阴影自然跟随羊皮纸的毛边轮廓。 */
-:root{--hero-art:300px}
-@media(max-width:1280px){:root{--hero-art:256px}}
-@media(max-width:1000px){:root{--hero-art:216px}}
-.hero-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:30px;align-items:center}
-.hero-grid .art{width:var(--hero-art);height:var(--hero-art);display:flex;align-items:center;justify-content:center}
-/* 投影：两道——一层贴近的深色短影把纸"压"在页面上，一层大范围柔光把它"托"起来。
-   用 drop-shadow 而非 box-shadow，原因见上方注释（box-shadow 会留方形灰印）。
-   两层都必须是同一条 filter 列表，不能拆成两条 filter 属性（后者会互相覆盖）。 */
-.hero-grid .art img{
-  width:100%;height:100%;object-fit:contain;
-  filter:drop-shadow(2px 3px 4px rgba(60,50,30,.28)) drop-shadow(0 10px 22px rgba(60,50,30,.18));
-}
-/* 介绍文字：垂直居中对齐插画（align-items:center 已让整块居中，这里只需管内部间距） */
-.hero-grid .intro-wrap{display:flex;flex-direction:column;justify-content:center;max-width:560px}
-.hero-grid .intro{color:var(--muted);font-size:14.5px;line-height:1.95}
-/* 版本号：跟在导语下面单独一行、右对齐，样式沿用 .ver（14px 灰斜体，版本号加粗） */
-.hero-ver{margin-top:14px;text-align:right}
-@media(max-width:700px){
-  .hero-grid{grid-template-columns:1fr;gap:18px}
-  .hero-grid .art{width:var(--hero-art);height:var(--hero-art);margin:0 auto;max-width:100%}
-  .hero-grid .intro{font-size:14px}
-}
-/* ---------- 5. 章节标题 / 引导语 ---------- *
-   内容左缘（--pad-c = 22px）：标题、引导语、h3、卡片内文字、场景卡内文字
-   全部从这条线开始，于是整条内容带在视觉上是一条直线；
-   而卡片/场景卡的**边框**从 0 开始（比内容左缘突出 --pad-c），
-   这正是"卡片是个容器、正文在容器里"的正确表达。
-   常见站点（Medium / Stripe 等）都是这个做法。 */
-section{padding:34px 0 8px; scroll-margin-top:64px}
-.sec-head{display:flex;align-items:baseline;gap:12px;margin:0 0 6px var(--pad-c)}
-.sec-num{font-size:12px;color:var(--faint);font-family:ui-monospace,monospace}
-h2{font-size:21px;font-weight:600;letter-spacing:.3px}
-/* 引导语：宽度 = --read，与卡片文字区等宽；左缩进使右边缘也重合 */
-.lead{color:var(--muted);margin:6px 0 18px var(--pad-c);max-width:var(--read)}
 h3{font-size:15px;font-weight:600;margin:22px 0 8px var(--pad-c)}
 
 /* ---------- 6. 卡片与网格 ---------- */
-/* 卡片内边距用变量，与 :root 的 --card-out 联动 */
 .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px var(--pad-c);margin-bottom:16px}
 .card.tight{padding:16px 18px}
 .card h3:first-child{margin-top:0}
@@ -194,23 +109,6 @@ select{font-family:inherit;font-size:13px;padding:6px 10px;border:1px solid var(
 /* 示意图里的方块跟随发声逐个点亮（珊瑚＝正在发声；紫/灰是静态调式信息，互不混淆） */
 .ladder rect.lit{fill:#D85A30 !important;stroke:#993C1D !important}
 .ladder rect.lit + text{fill:#FFFFFF !important}
-/* "正在响"读出区：定宽容器右齐、文字左齐，长度变化时不位移。
-   display:flex + align-items:center：让 .kc 方块在行内垂直居中，
-   不再因自身高度偏大而把行撑高（外层 .dbad 另有固定行高兜底） */
-#dock .dsp{width:300px;max-width:42%;flex:none;margin-left:auto;text-align:left;
-  display:flex;align-items:center;height:100%;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:12px;color:var(--muted);font-family:ui-monospace,monospace}
-/* "正在响"三个字常显、加粗；键名做成带框的小琴键（白底 + 深色键檐，像一颗键） */
-#dock .dsp .lv{font-family:inherit;font-weight:700;font-size:12.5px;color:var(--text);margin-right:7px;flex:none}
-/* .kcs 装键名方块：flex 布局下它会成 flex 项，须显式 flex:1 + 裁切，
-   否则方块多到放不下时会撑宽 .dsp，把「正在响」三字挤出容器 */
-#dock .dsp .kcs{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:2px 4px;align-content:center;
-  overflow:hidden;line-height:1}
-/* 方块高度须 ≤ .dbad 的 24px 行高：11px 字 + 2+3 padding + 1 上边框 + 2 下边框 = 19px，
-   留 5px 余量。line-height:1 是必须的，否则中文行高会把方块顶到 21px 以上。 */
-#dock .dsp .kc{display:inline-block;flex:none;font-style:normal;font-weight:700;font-size:11px;line-height:1;
-  padding:2px 6px 3px;background:#FFFFFF;border:1px solid #C6C2B6;
-  border-bottom:2px solid #9C988A;border-radius:4px;box-shadow:0 1px 2px rgba(44,44,42,.12)}
 /* 所有"能播放"的 ▶ 统一大红色：扫一眼就知道哪里能响 */
 .tri{color:#E60012;font-weight:700}
 /* 键盘扩到四个八度后键变窄，音名不允许折行 */
@@ -244,9 +142,6 @@ tr.click:hover td{background:#FAF9F5}
 /* ---------- 12. 场景卡片 / 示意图容器 / 工具类 ---------- */
 /* .ladder = 所有 SVG 示意图的通用类（由 js/svg.js 生成） */
 .ladder{width:100%;display:block;margin:6px 0}
-/* 场景卡片：padding 与 .card 一样用 --pad-c，这样它的文字右边缘
-   和引导语段落、其他 .card 内的文字完全落在同一条竖线上（790px）。
-   卡片自身是 834 外框，右边多出的 44px 是 padding，语义上与 .card 一致 */
 .scene{border:1px solid var(--line);border-radius:12px;padding:14px var(--pad-c);background:var(--card);cursor:pointer;transition:.15s}
 .scene:hover{border-color:var(--purple);box-shadow:0 2px 10px rgba(82,74,183,.08)}
 .scene.playing{border-color:var(--purple);background:var(--purple-bg)}
@@ -266,47 +161,12 @@ ul.plain li:before{content:"";position:absolute;left:2px;top:9px;width:5px;heigh
 .sw.on{background:var(--purple)}
 .sw:after{content:"";position:absolute;left:2px;top:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:.2s}
 .sw.on:after{left:20px}
-/* 页脚：分隔线从内容区左缘起，文字缩进到内容左缘（与卡片文字同一条线） */
-.footer{margin-top:60px;padding:22px 0 0 var(--pad-c);border-top:1px solid var(--line);color:var(--faint);font-size:12px}
 
-/* ---------- 13. 常驻底栏钢琴：滚到哪都能看见发声反馈 ---------- */
-#dock{position:fixed;left:196px;right:0;bottom:0;z-index:60;background:#fff;border-top:1px solid var(--line2);
-  padding:6px 18px 10px;transition:transform .25s}
-#dock.hide{transform:translateY(100%)}
-#dock .kb{height:76px;margin:0}
-/* 状态条：固定高度 + 溢出隐藏。
-   .kc（正在响的键名方块）带 3/4px 上下 padding + 2px 下边框，比纯文字高出几像素——
-   它一出现就撑高这一行、消失又缩回去，整条状态文字跟着上下跳。
-   所以给 .dbad 定死行高并裁掉溢出：方块只在行内出现，不再参与撑高。
-   24px = .kc 的实际高度（11px 字 + 3+4 padding + 1 上边框 + 2 下边框 = 21）再留 3px 余量，
-   窄屏下字体缩到 11.5px 也够用。 */
-#dock .dbad{display:flex;align-items:baseline;gap:12px;margin-bottom:3px;
-  height:24px;overflow:hidden}
-#dock .dbad b{font-size:12.5px;font-weight:600}
-#dock .dbad .t{font-size:11.5px;color:var(--faint)}
-/* 底栏钢琴比正文章节里的矮一截，键上字号同步缩小 */
-#dock .kb{height:76px;margin:0}
-#dock .kb .wk .s{font-size:11px;bottom:12px}
-#dock .kb .wk .n{font-size:9px;bottom:3px}
-#dock .kb .bk{height:60%}
-#dock .kb .bk .n{font-size:9px;bottom:3px}
-/* bottom:100% = 按钮底边正好落在底栏顶边上（原先 top:-26px 会悬空 3px 白缝） */
-#dock .dbtn{position:absolute;right:14px;bottom:100%;background:#fff;border:1px solid var(--line2);border-bottom:none;
-  border-radius:8px 8px 0 0;padding:3px 12px;font-size:11.5px;color:var(--muted);cursor:pointer;font-family:inherit}
-#dock .dbtn:hover{color:var(--purple)}
-/* 窄屏：底栏只留"常驻钢琴 + 正在响"，说明文字挤成两三行太难看 */
 @media(max-width:700px){
-  #dock .dbad .t{display:none}
-  #dock .dsp{width:auto;max-width:58%}
-  /* 表头允许折行+收紧内边距：nowrap 表头会把表格顶穿卡片右缘（modesTable 实测 338>308） */
-  th{white-space:normal;padding:8px 7px}
-  td{padding:8px 7px}
   /* 黑键只剩 ~13px 宽："C♯4" 整串 19px 必溢出，隐藏八度 + 缩字号只放 "C♯" */
   .kb .bk .n{font-size:7px;bottom:4px}
   .kb .bk .n .o{display:none}
 }
-/* 底栏常驻后，正文底部要多留一截，避免最后一张卡片被挡住 */
-.wrap{padding-bottom:150px}
 svg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB",sans-serif}
 
 /* ---------- 14. Toast 轻提示（停止/换调等操作的反馈） ---------- */
@@ -314,29 +174,9 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sa
   font-size:13px;padding:9px 18px;border-radius:10px;opacity:0;transition:.25s;z-index:99;pointer-events:none}
 #toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* ---------- 15. 响应式：≤1000px 侧栏导航改顶部横滚，底栏拉通全宽 ---------- */
-@media(max-width:1000px){
-  #nav{position:sticky;width:100%;height:auto;bottom:auto;border-right:none;border-bottom:1px solid var(--line);
-    display:flex;gap:4px;overflow-x:auto;padding:10px 12px;align-items:center}
-  #nav .brand{white-space:nowrap;font-size:13px;padding-right:8px}
-  #nav .brand small{display:none}
-  #nav a{white-space:nowrap;padding:5px 9px;font-size:12px}
-  /* 窄屏：视口本来就撑不满 898，max-width 自然不生效，这里只需换更小的 padding。
-     .lead 的 790 限宽在窄屏也不再起作用（视口 < 790），段落自动撑满——这是对的 */
-  .wrap{margin-left:0;padding:0 18px 140px}
-  #dock{left:0}
-  .hero{padding:28px 0 20px}
-}
-
-/* ---------- 16. 版本号（页面 H1 与侧栏 brand 共用） ----------
-   版本号与日期只作标注，不抢标题的视觉重量：字号压到 14px（比正文略小一号），
-   颜色用正文灰 --muted，斜体，版本号再加粗一点以便一眼认出当前版本。
-   放在文件末尾是因为它只覆盖上面两处的 font-size/color，与层叠顺序无关。 */
+/* 首页右上角与目录共用版本信息。 */
 .ver{font-size:14px;color:var(--muted);font-style:italic;font-weight:400;white-space:nowrap;letter-spacing:0}
 .ver b{font-weight:600;font-style:italic}
-/* 侧栏只有 196px 宽，版本号跟在 15px 的标题后面一定会折行且难看——
-   在侧栏里让它单独占一行、字号再小半号，读起来像署名而不是标题的一部分 */
-#nav .brand .ver{display:block;margin-top:3px;font-size:11px;line-height:1.5}
 
 /* ---------- 17. 第 09 节 · 词曲咬合的时间轴 ----------
    这里没有用 SVG 而用 div：时间轴的全部信息就是"每个字占多宽、离左边缘多远"，
@@ -371,19 +211,6 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sa
   .lyr-lab{width:74px;font-size:11px}
   .lyr-verdict{width:36px;font-size:11px}
   .lyr-b{font-size:11px}
-  /* 十三辙表有五列，430px 下会把"中东"压成竖排、例字压成一条竖线。
-     窄屏砍掉信息量最低的"例字"（韵母列已经说明了它收哪些字），
-     剩下四列才读得下去 */
-  #rhymeTable th:nth-child(5),#rhymeTable td:nth-child(5){display:none}
-  #rhymeTable th,#rhymeTable td{padding:7px 5px}
-  #rhymeTable td:nth-child(2){font-size:11px;line-height:1.45}
-  /* 不锁列宽的话，长韵母列会抢走宽度，把"江阳"挤成两行竖排 */
-  #rhymeTable th:nth-child(1){width:46px}
-  #rhymeTable td:nth-child(1){white-space:nowrap}
-  #rhymeTable th:nth-child(3){width:72px}
-  #rhymeTable .ld{letter-spacing:1px}
-  /* 专辑表的"辙"列只有 12%，窄屏下"江阳"会折成两行 */
-  #albumTable th:nth-child(2){width:66px}
   #albumTable .pill{padding:1px 5px}
 }
 
@@ -396,66 +223,3 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sa
 .lyr-b.str{background:var(--purple);border-color:#3C3489;color:#fff;font-weight:600}
 .lyr-b.wk{background:#F4F2EC;border-color:#DDD9CD;color:var(--faint);font-size:11px;font-weight:400}
 .lyr-b.sq{background:#EFECE3;border-color:#DDD9CD;min-width:0}
-
-/* ---------- 19. 顶部互链（追加于 V1.25） ----------
-   两页在页面最顶上互指一条，让"乐理课 / 作词课是一对"这件事在首屏就说清楚。
-   做成右对齐的小药丸而不是横条：它不是本页的章节，抢戏就错了。
-   `.pageswitch + .hero` 把页头原来自带的 32px 上边距压到 18px ——
-   否则药丸下面会空出一大截，看着像两段互不相干的内容。 */
-.pageswitch{display:flex;justify-content:flex-end;padding-top:20px}
-.pageswitch + .hero{padding-top:18px}
-.pageswitch a{
-  display:inline-flex;align-items:center;gap:6px;text-decoration:none;
-  font-size:12.5px;line-height:1.4;color:var(--muted);
-  padding:5px 13px;border-radius:999px;background:#fff;border:1px solid var(--line);
-  transition:.15s;
-}
-.pageswitch a:hover{color:var(--purple);border-color:var(--purple);background:var(--purple-bg)}
-
-
-/* ---------- 20. 目录里的互链（追加于 V1.28） ----------
-   顶部那条 `.pageswitch` 只在页面最顶端看得见；滚到第 9 节以后想换课，
-   就得先滚回顶端。目录是 fixed 的，所以在这里再放一份——任何位置都够得着。
-
-   它和章节链接必须一眼分得开：章节链接是"灰字 + 悬停变深"，
-   这一条反过来——**常驻紫底 + 细描边**，字号比章节小半号。
-   所以不能只靠 `#nav a` 的默认样式，要单独覆盖颜色与边框（写在文件末尾，
-   同权重下后写的胜出，因此不必加 !important）。 */
-#nav a.navswitch{
-  display:block; margin:2px 0 12px; padding:7px 10px;
-  border-radius:8px; border:1px solid #DEDAF8; background:var(--purple-bg);
-  color:var(--purple); font-size:12.5px; font-weight:500; text-align:center;
-}
-#nav a.navswitch:hover{background:#E4E2FB;color:var(--purple);border-color:#C9C3F6}
-/* 窄屏目录变成横向滚动条：取消下边距、按章节链接的盒模型缩一档，
-   否则这一条会比旁边的章节链接高出一圈，横条看着不齐。 */
-@media(max-width:1000px){
-  #nav a.navswitch{margin:0 8px 0 0; padding:5px 10px; font-size:12px; flex:0 0 auto}
-}
-
-/* ---------- 21. 窄屏表格横滑（V1.33） ----------
-   问题：th 是 nowrap 的，5 列表格的 min-content 在 390px 下会超过容器，
-   表格被撑出去，**最后一列直接看不见**（500px 以上看不出来，所以很容易漏）。
-   处理：装配时给每张表套一个 .tscroll，窄屏给表格一个 min-width，
-   让它在自己那一层横滑——滑得动，总比最后一列被裁掉强。
-   桌面端 min-width 不生效、表格也不溢出，所以这一层什么都不改变。 */
-.tscroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
-/* 只把**多列**的表撑到 min-width：两三列的表本来就窄，
-   硬撑到 520 反而让整页到处都要横滑，比不滑更糟。
-   列数由装配时数（.wide），CSS 不按列数选择，做不到。 */
-@media(max-width:700px){
-  .tscroll.wide > table{min-width:520px}
-}
-/* 一条常驻的细滚动条：macOS 的滚动条默认是浮层（滑动时才出现），
-   没有提示的话没人知道表格能横滑。 */
-.tscroll::-webkit-scrollbar{height:6px}
-.tscroll::-webkit-scrollbar-track{background:transparent}
-.tscroll::-webkit-scrollbar-thumb{background:#D6D2C6;border-radius:3px}
-
-/* ---------- 22. 三页互链（V1.37 乐器课加入后） ----------
-   原来只有两个页面，`.pageswitch` 里永远只有一条链接，所以没写 gap；
-   现在有三个，两条药丸会贴在一起。gap 对单链接无影响，两页都不受影响。
-   侧栏同理：两条 .navswitch 上下叠着，各自 12px 的下边距会撑出 24px，
-   第二条的上边距收掉一点，看起来才是"一组入口"而不是两个区块。 */
-.pageswitch{gap:8px}
-#nav a.navswitch + a.navswitch{margin-top:-8px}

@@ -1,71 +1,3 @@
-<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#F7F6F2">
-<meta name="color-scheme" content="light">
-<!-- favicon：与乐理课共用同一套图标，两页在同一域名下，标签页不该长得像两个站 -->
-<link rel="icon" href="assets/images/favicon.ico" sizes="any">
-<link rel="icon" href="assets/images/favicon.png" type="image/png">
-<link rel="apple-touch-icon" href="assets/images/favicon.png">
-<title>姐弟厨师团 --- 作词课 V1.42 [26.11.12]</title>
-<!-- 样式：主样式表与乐理课共用（设计令牌、版面、卡片、表格全部复用），
-     lyric.css 只补作词课独有的三样：押韵方案网格、八派卡片、自检器 -->
-<link rel="stylesheet" href="css/main.css">
-<link rel="stylesheet" href="css/lyric.css">
-</head>
-<body>
-
-<!-- 左侧导航：16 节，与下方 <section> 一一对应（≤1000px 变为顶部横滚条） -->
-<aside id="nav">
-  <div class="brand">作词课目录 <span class="ver" data-ver><b>V1.42</b> [26.11.12]</span><small>先查表，再动笔</small></div>
-  <!-- 互链的第二个入口：与顶部那一条同一个目标，但目录固定，随时可切 -->
-  <a class="navswitch" href="index.html">← 回《乐理课》</a>
-  <a class="navswitch" href="instrument.html">去《乐器课》 →</a>
-  <a href="#s-rule">0 · 词不是诗</a>
-  <a href="#s-genre">1 · 体裁决定押韵</a>
-  <a href="#s-rhyme">2 · 韵脚与方案</a>
-  <a href="#s-cn">3 · 中文：字数与顿点</a>
-  <a href="#s-en">4 · 英文：数重音</a>
-  <a href="#s-image">5 · 意象</a>
-  <a href="#s-parts">6 · 段落</a>
-  <a href="#s-hook">7 · 钩子七型</a>
-  <a href="#s-school">8 · 八派</a>
-  <a href="#s-guofeng">9 · 古风三型与纪律</a>
-  <a href="#s-guofeng-craft">10 · 古风手艺</a>
-  <a href="#s-frame">11 · 五种框景</a>
-  <a href="#s-ban">12 · 黑名单</a>
-  <a href="#s-fix">13 · 怎么改词</a>
-  <a href="#s-album">14 · 专辑规划</a>
-  <a href="#s-check">15 · 自检</a>
-</aside>
-
-<div class="wrap">
-
-<!-- 顶部互链：与乐理课对称的一条，指回去。 -->
-<nav class="pageswitch"><a href="index.html">← 回《乐理课》</a><a href="instrument.html">去《乐器课》 →</a></nav>
-
-<header class="hero">
-  <!-- 页头：羊皮纸插画（assets/images/hero-lyrics.png，标题已画在图里）
-       ——与乐理课的 hero-art.png 同一套构图，两页并排看是一对。
-       标题在插图内，所以这里不再重复放 h1（与乐理课一致）。 -->
-  <div class="hero-grid">
-    <div class="art"><img src="assets/images/hero-lyrics.png" alt="姐弟二人边唱边跳的插图，画在羊皮纸上，标题写着「姐弟作词课」"></div>
-    <div class="intro-wrap">
-      <p class="intro">
-        这是乐理课的姊妹篇。乐理课回答"声音怎么组织"，这一页回答"词怎么写才成立"。
-        两者的分界线很清楚：凡是能变成一次发声、能听出差别的事，都归乐理课；
-        凡是只能人读、只看"这样写是不是更好"的事，都归这里。
-        所以这一页<b>没有播放键</b>——不是省事，是这些判据本来就不长在耳朵上。
-        从体裁表开始，一路到专辑规划与自检器，把"凭感觉写"变成"照着判据改"。
-      </p>
-      <p class="hero-ver ver" data-ver><b>V1.42</b> [26.11.12]</p>
-    </div>
-  </div>
-</header>
-
-<!-- ==================== 00 · 词不是诗 ==================== -->
 <section id="s-rule">
   <div class="sec-head"><span class="sec-num">00</span><h2>先分清：词不是诗</h2></div>
   <p class="lead">写词和写诗共享材料，不共享判据。诗靠<b>读</b>，词靠<b>唱</b>——
@@ -350,7 +282,7 @@
     <tbody id="partsTable"></tbody></table>
     <div class="note">中文流行最常见的拼法是 <b class="mono">V-C-V-C-B-C</b>（主歌–副歌各两遍，桥段，尾副歌）。
       布鲁斯是另一套：<b>12 小节一轮，AAB 三句</b>，没有副歌也没有桥段——
-      所以它的"重复"由和声管，不由段落管（那套在<a href="index.html#s-form">乐理课第 10 节</a>）。</div>
+      所以它的"重复"由和声管，不由段落管（那套在<a href="#c=theory&amp;s=s-form">乐理课第 10 节</a>）。</div>
   </div>
 
   <div class="card">
@@ -812,7 +744,7 @@
     <div class="note">三条纪律：① 每个核心意象<b>至少出现两次</b>，第二次必须带变化；
       ② 一次<b>只翻一个维度</b>（温度 / 大小 / 方向 / 谁给谁），翻两个以上就不是同一样东西了；
       ③ 最后一次出现要<b>回望改写第一次</b>——让前面那句在事后变成另一个意思。
-      这一层调不出声音，所以它归这里；而"同一动机在第 8 首真的又响了一次"，归<a href="index.html#s-ensemble">乐理课第 14 节</a>。</div>
+      这一层调不出声音，所以它归这里；而"同一动机在第 8 首真的又响了一次"，归<a href="#c=theory&amp;s=s-ensemble">乐理课第 14 节</a>。</div>
   </div>
 
   <div class="card">
@@ -859,17 +791,3 @@
       能跳过的那些，自检器已经替你做完了。</div>
   </div>
 </section>
-
-<footer class="footer">
-  《姐弟厨师团——作词课》 · 与《乐理课》同源同版：声音的部分在那边，词的部分在这里。
-</footer>
-
-</div><!-- /.wrap -->
-
-<div id="toast"></div>
-
-<script src="js/lyric-data.js"></script>
-<script src="js/lyric-render.js"></script>
-<script src="js/lyric-app.js"></script>
-</body>
-</html>
